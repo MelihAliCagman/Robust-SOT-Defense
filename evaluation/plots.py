@@ -23,14 +23,14 @@ def plot_learning_curve(history, path, best_epoch=None, train_label="eğitim kay
     plt.close(figure)
 
 
-def plot_curves(x, curves_by_name, path, x_label, y_label, title=None):
+def plot_curves(x, curves_by_name, path, x_label, y_label, title=None, y_limit=(0, 1)):
     """Aynı eksende birden çok eğri (OTB başarı ve hassasiyet grafikleri). curves_by_name: {ad: y dizisi}."""
     figure, axis = plt.subplots(figsize=(6, 4.5))
     for name, values in curves_by_name.items():
         axis.plot(x, values, label=name)
     axis.set_xlabel(x_label)
     axis.set_ylabel(y_label)
-    axis.set_ylim(0, 1)
+    axis.set_ylim(*y_limit)
     if title:
         axis.set_title(title)
     axis.legend()

@@ -17,6 +17,22 @@ from core.torch_models import build_model
 
 MIN_IMPROVEMENT = 1e-4  # erken durdurmada "iyileşme" sayılan en küçük kayıp düşüşü
 OPTIMIZERS = ("sgd", "momentum", "adam", "adamw")
+SCHEDULES = ("constant", "cosine", "warmup")
+COSINE_FINAL = 0.01  # kosinüs planının sonunda kalan öğrenme oranı kesri
+
+
+def schedule_factor(schedule, step, total_steps, warmup_steps):
+    """step. güncellemede (0'dan başlar) temel öğrenme oranının çarpanı.
+
+    constant: hep 1. cosine: 1'den COSINE_FINAL'a yarım kosinüs. warmup: warmup_steps boyunca
+    doğrusal artar, sonra 1'de kalır.
+    """
+    if schedule == "cosine":
+        progress = min(step / max(1, total_steps - 1), 1.0)
+        return COSINE_FINAL + (1 - COSINE_FINAL) * 0.5 * (1 + np.cos(np.pi * progress))
+    if schedule == "warmup":
+        return min(1.0, (step + 1) / max(1, warmup_steps))
+    return 1.0
 
 
 def default_device():
@@ -27,12 +43,16 @@ class TorchConfidenceModel:
     """config: modeli yeniden kurmak için gereken her şey (kaydedilen dosyaya da yazılır)."""
 
     def __init__(self, model="mlp", K=8, F=5, model_options=None, optimizer="adamw", lr=1e-3, weight_decay=1e-3,
-                 batch_size=256, max_epochs=100, patience=10, seed=0, device=None):
+                 batch_size=256, max_epochs=100, patience=10, seed=0, device=None, schedule="constant",
+                 schedule_epochs=20, warmup_epochs=2):
         if optimizer not in OPTIMIZERS:
             raise ValueError(f"Bilinmeyen optimizasyon yöntemi: {optimizer!r} (seçenekler: {', '.join(OPTIMIZERS)})")
+        if schedule not in SCHEDULES:
+            raise ValueError(f"Bilinmeyen öğrenme oranı planı: {schedule!r} (seçenekler: {', '.join(SCHEDULES)})")
         self.config = dict(model=model, K=K, F=F, model_options=model_options or {}, optimizer=optimizer, lr=lr,
                            weight_decay=weight_decay, batch_size=batch_size, max_epochs=max_epochs,
-                           patience=patience, seed=seed)
+                           patience=patience, seed=seed, schedule=schedule, schedule_epochs=schedule_epochs,
+                           warmup_epochs=warmup_epochs)
         self.K = K
         self.device = device or default_device()
         torch.manual_seed(seed)  # ağırlık başlatma tekrarlanabilir
@@ -87,6 +107,11 @@ class TorchConfidenceModel:
         targets = torch.from_numpy(np.asarray(y)).long().to(self.device)
         optimizer = self._make_optimizer()
         generator = torch.Generator().manual_seed(self.config["seed"])  # karıştırma sırası tekrarlanabilir
+        steps_per_epoch = int(np.ceil(len(inputs) / self.config["batch_size"]))
+        total_steps = self.config["schedule_epochs"] * steps_per_epoch  # kosinüs bu sürede tabana iner
+        warmup_steps = self.config["warmup_epochs"] * steps_per_epoch
+        base_lr, step = self.config["lr"], 0
+        torch.manual_seed(self.config["seed"])  # dropout maskeleri tekrarlanabilir
 
         best_loss, best_state, wait = np.inf, None, 0
         self.history, self.best_epoch = [], None
@@ -95,6 +120,10 @@ class TorchConfidenceModel:
             total = 0.0
             for batch in torch.randperm(len(inputs), generator=generator).split(self.config["batch_size"]):
                 batch = batch.to(self.device)
+                factor = schedule_factor(self.config["schedule"], step, total_steps, warmup_steps)
+                for group in optimizer.param_groups:
+                    group["lr"] = base_lr * factor
+                step += 1
                 batch_loss = nn.functional.cross_entropy(self.network(inputs[batch]), targets[batch])
                 optimizer.zero_grad()
                 batch_loss.backward()

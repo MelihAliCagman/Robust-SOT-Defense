@@ -167,8 +167,11 @@ python scripts/check_training.py datasets/features/otb_train.npz
 
 # Bütün güven modellerini eğitip doğrulamada karşılaştırma
 python scripts/train_confidence.py --train datasets/features/otb_train.npz --val datasets/features/otb_val.npz
+
+# Hiperparametre deneyleri: öğrenme oranı, optimizasyon yöntemi, öğrenme oranı planı, düzenleme
+python scripts/run_experiments.py --train datasets/features/otb_train.npz --val datasets/features/otb_val.npz
 ```
-Modeller: elle geri yayılımlı NumPy ağı ([core/numpy_mlp.py](core/numpy_mlp.py)), doğrusal sınıflandırıcı, MLP, RNN, LSTM, GRU ve Transformer encoder ([core/torch_models.py](core/torch_models.py)); ortak eğitim döngüsü [core/torch_trainer.py](core/torch_trainer.py). Hiperparametre deneyleri ve bu modellerle uçtan uca takip ölçümü henüz yapılmadı.
+Modeller: elle geri yayılımlı NumPy ağı ([core/numpy_mlp.py](core/numpy_mlp.py)), doğrusal sınıflandırıcı, MLP, RNN, LSTM, GRU ve Transformer encoder ([core/torch_models.py](core/torch_models.py)); ortak eğitim döngüsü [core/torch_trainer.py](core/torch_trainer.py). Bu modellerle uçtan uca takip ölçümü henüz yapılmadı.
 
 Resmî site erişilemediği için betik Internet Archive kopyalarını indirir; bazı sekansların arşiv kopyası yoktur. Veri bu depoya dahil değildir ve buradan dağıtılmaz. Veri setinin hakları sahiplerine aittir; kullanım koşulları bu projede doğrulanmamıştır.
 

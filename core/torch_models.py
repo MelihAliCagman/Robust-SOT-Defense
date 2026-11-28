@@ -21,11 +21,13 @@ def linear(K, F):
     return nn.Sequential(nn.Flatten(), _output_layer(K * F))
 
 
-def mlp(K, F, hidden=(32, 16)):
-    """G2b: tam bağlı ağ (ReLU)."""
+def mlp(K, F, hidden=(32, 16), dropout=0.0):
+    """G2b: tam bağlı ağ (ReLU). dropout > 0 ise her gizli katmandan sonra uygulanır (yalnızca eğitimde)."""
     layers, size = [nn.Flatten()], K * F
     for width in hidden:
         layers += [nn.Linear(size, width), nn.ReLU()]
+        if dropout > 0:
+            layers.append(nn.Dropout(dropout))
         size = width
     return nn.Sequential(*layers, _output_layer(size))
 
