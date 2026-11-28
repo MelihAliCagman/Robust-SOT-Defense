@@ -5,6 +5,7 @@ Kullanım:
     python scripts/run_benchmark.py --split val --methods takipci esik:0.3 esik:0.45 aramasiz:0.45
     python scripts/run_benchmark.py --split val --methods takipci esik:0.3,surdur,onay=3
     python scripts/run_benchmark.py --split val --methods takipci ogrenilmis --net confidence_net.pkl
+    python scripts/run_benchmark.py --split val --synthetic_occlusion
     python scripts/run_benchmark.py --sequences David Jogging.1 --max_frames 100
 
 Test bölmesi yalnızca nihai ölçüm içindir: içinde test sekansı olan her koşu --final ister.
@@ -12,6 +13,8 @@ Eşik ve ayarlar doğrulama (val) bölmesinde seçilir.
 
 Kayıtlar: per_sequence.csv, summary.csv, metrics.json, success.png, precision.png, roc.png
 (takipçi skorunun ROC'u) ve predictions.npz (bütün tahmin kutuları; ölçümler yeniden hesaplanabilir).
+--synthetic_occlusion: her sekanstan tek yapay kapanmalı bir kesit alınır ve geri bulma da ölçülür;
+kapanma planları occlusions.csv dosyasına yazılır.
 """
 import argparse
 import sys
@@ -29,6 +32,7 @@ from evaluation import benchmark
 from evaluation.experiment import Experiment
 from evaluation.plots import plot_curves, plot_roc
 from utils.otb_dataset import DEFAULT_ROOT, list_sequences, load_sequence, load_split
+from utils.otb_occlusion import make_clip
 
 
 def parse_args(argv=None):
@@ -42,6 +46,8 @@ def parse_args(argv=None):
     parser.add_argument("--thresholds", default="gate_thresholds.npz", help="ağın doğrulamada seçilen eşiği")
     parser.add_argument("--occlusion_only", action="store_true", help="yalnızca kapanma etiketli sekanslar")
     parser.add_argument("--max_frames", type=int, help="sekans başına en fazla kare (yalnızca deneme için)")
+    parser.add_argument("--synthetic_occlusion", action="store_true", help="yapay kapanmalı kesitlerde ölç")
+    parser.add_argument("--occlusion_seed", type=int, default=0, help="yapay kapanma planının tohumu")
     parser.add_argument("--final", action="store_true", help="test sekanslarında koşmaya izin ver")
     parser.add_argument("--root", default=DEFAULT_ROOT, help="OTB sekans klasörü")
     parser.add_argument("--run_name", default="benchmark")
@@ -51,6 +57,8 @@ def parse_args(argv=None):
         parser.error("--occlusion_only yalnızca --split ile kullanılır")
     if args.max_frames is not None and args.max_frames < 2:
         parser.error("--max_frames en az 2 olmalı")
+    if args.max_frames is not None and args.synthetic_occlusion:
+        parser.error("--max_frames yapay kapanma ile kullanılmaz (kesit uzunluğu plandan gelir)")
     return args
 
 
@@ -116,34 +124,50 @@ def main(argv=None):
 
     params = {"split": args.split, "occlusion_only": args.occlusion_only, "final": args.final,
               "methods": [m.name for m in methods], "sequences": names, "missing_sequences": missing,
-              "max_frames": args.max_frames, "tracker_config_defaults": asdict(Config()), "threshold_net": net_thr}
+              "max_frames": args.max_frames,
+              "occlusion_seed": args.occlusion_seed if args.synthetic_occlusion else None,
+              "tracker_config_defaults": asdict(Config()), "threshold_net": net_thr}
     with Experiment(args.run_name, params, args.log_dir) as run:
         run.add_input("tracker_model", args.model)
         if uses_net(args.methods):
             run.add_input("net", args.net)
             run.add_input("thresholds", args.thresholds)
 
-        rows, predictions, samples = [], {}, []
+        rows, predictions, samples, plans = [], {}, [], []
         curves = {m.name: {"success_curve": [], "precision_curve": []} for m in methods}
         for index, name in enumerate(names, 1):
             sequence = load_sequence(name, args.root)
-            if args.max_frames:
-                sequence = replace(sequence, frame_paths=sequence.frame_paths[:args.max_frames],
-                                   boxes=sequence.boxes[:args.max_frames])
-            outputs = benchmark.run_sequence(sequence, sequence.load_frames(), methods,
+            hidden = None
+            if args.synthetic_occlusion:
+                clip = make_clip(sequence, args.occlusion_seed)
+                if clip is None:
+                    print(f"[{index}/{len(names)}] {name:14s} atlandı: yapay kapanma için çok kısa", flush=True)
+                    continue
+                sequence, frames, hidden = clip.sequence, clip.frames, clip.hidden
+                plans.append({"sequence": name, "start": clip.start, "length": clip.length, "kind": clip.kind,
+                              "mode": clip.mode, "hidden_frames": int(hidden.sum()), "frames": len(sequence)})
+                run.log_table("occlusions", plans)
+            else:
+                if args.max_frames:
+                    sequence = replace(sequence, frame_paths=sequence.frame_paths[:args.max_frames],
+                                       boxes=sequence.boxes[:args.max_frames])
+                frames = sequence.load_frames()
+            outputs = benchmark.run_sequence(sequence, frames, methods,
                                              lambda: OpenCVTracker("vit", args.model))
-            new_rows, measured = benchmark.sequence_rows(sequence, outputs, name in occlusion)
+            new_rows, measured = benchmark.sequence_rows(sequence, outputs, name in occlusion, hidden)
             rows += new_rows
             for method, values in measured.items():
                 for key in curves[method]:
                     curves[method][key].append(values[key])
                 predictions[f"{name}|{method}"] = outputs[method]["boxes"].astype(np.float32)
             if benchmark.REFERENCE in outputs:
-                samples.append(benchmark.confidence_samples(sequence, outputs[benchmark.REFERENCE]))
+                samples.append(benchmark.confidence_samples(sequence, outputs[benchmark.REFERENCE], hidden))
             line = "  ".join(f"{r['method']} {r['success_auc']:.3f}" for r in new_rows)
             print(f"[{index}/{len(names)}] {name:14s} AUC: {line}", flush=True)
             run.log_table("per_sequence", rows)  # her sekanstan sonra: yarıda kalırsa sonuçlar durur
 
+        if not rows:
+            raise SystemExit("Hiçbir sekans ölçülemedi")
         summary = benchmark.summarize(rows)
         run.log_table("summary", summary)
         run.log_metrics({"summary": {s["method"]: s for s in summary}})

@@ -7,7 +7,9 @@ Takipçi ilk karenin gerçek kutusuyla başlatılır ve sona kadar bir daha düz
 - FPS: toplam kare / toplam takip süresi. Kareler önceden belleğe alınır (diskten okuma sayılmaz).
   Bilgisayarda başka iş varsa FPS düşer. Kapanma modunda takipçi çalışmadığı için kapalı kalan
   kare çoksa FPS yüksek çıkar; hız karşılaştırması occluded_share ile birlikte okunmalıdır.
-- Recovery burada yoktur: OTB hangi karelerin kapalı olduğunu söylemez.
+- OTB hangi karelerin kapalı olduğunu söylemediği için Recovery yalnızca yapay kapanmalı kesitlerde
+  (utils/otb_occlusion.py) ölçülür. Orada ayrıca kapanma bittikten sonraki karelerin AUC'si verilir:
+  hedef örtülüyken kutunun yeri tahmindir, asıl soru hedefin sonra geri bulunup bulunmadığıdır.
 """
 import time
 from dataclasses import dataclass
@@ -18,7 +20,7 @@ import numpy as np
 from configs.tracker_config import Config
 from core.confidence_net import LearnedGate
 from core.pipeline import run_baseline, run_pipeline
-from evaluation.metrics import per_frame, precision_at, success_auc
+from evaluation.metrics import per_frame, precision_at, recovery_rate, success_auc
 
 REFERENCE = "takipci"               # karşılaştırma tabanı: takipçi tek başına
 WORSE_MARGIN = 0.01                 # bundan küçük AUC farkı "aynı" sayılır
@@ -115,21 +117,57 @@ def score_boxes(sequence, boxes):
     }
 
 
-def confidence_samples(sequence, output):
+def occlusion_scores(sequence, boxes, hidden):
+    """Yapay kapanmalı kesit için geri bulma ölçüleri. hidden: kare başına 1 = hedef örtülü.
+
+    recovery: kapanma bitişinden sonra 10 kare içinde IoU > 0,5 görülme oranı.
+    after_success_auc: son örtülü kareden sonraki geçerli karelerin AUC'si.
+    Kesitte örtülü kare yoksa ya da sonrası kalmadıysa NaN.
+    """
+    ious, _ = per_frame(boxes.tolist(), sequence.boxes.tolist())
+    covered = np.flatnonzero(hidden)
+    after = sequence.valid.copy()
+    after[:covered[-1] + 1 if covered.size else len(after)] = False
+    return {
+        "recovery": recovery_rate(ious, hidden),
+        "after_success_auc": success_auc(ious[after]) if after.any() else float("nan"),
+    }
+
+
+def tracked_before(sequence, boxes, hidden):
+    """Referans yöntem, ilk örtülü kareden hemen önce hedefin üstünde miydi?"""
+    covered = np.flatnonzero(hidden)
+    if not covered.size or covered[0] == 0:
+        return False
+    index = covered[0] - 1
+    ious, _ = per_frame(boxes[index:index + 1].tolist(), sequence.boxes[index:index + 1].tolist())
+    return bool(ious[0] >= CORRECT_IOU)
+
+
+def confidence_samples(sequence, output, hidden=None):
     """Takipçi skorunun ayırt ediciliği için (etiket, skor) çiftleri.
 
-    Etiket 1: takipçi kutusu doğru (IoU >= CORRECT_IOU). İlk kare (başlatma) ve geçersiz kareler atlanır.
-    output: REFERENCE yönteminin çıktısı.
+    Etiket 1: takipçi kutusu doğru (IoU >= CORRECT_IOU) ve, hidden verildiyse, hedef örtülü değil.
+    İlk kare (başlatma) ve geçersiz kareler atlanır. output: REFERENCE yönteminin çıktısı.
     """
     ious, _ = per_frame(output["boxes"].tolist(), sequence.boxes.tolist())
     keep = sequence.valid.copy()
     keep[0] = False
-    return (ious[keep] >= CORRECT_IOU).astype(int), output["scores"][keep]
+    correct = ious >= CORRECT_IOU
+    if hidden is not None:
+        correct &= np.asarray(hidden) == 0
+    return correct[keep].astype(int), output["scores"][keep]
 
 
-def sequence_rows(sequence, outputs, occluded_sequence):
-    """Sekansın yöntem başına tablo satırı ve eğrileri. Döner: (satırlar, {yöntem: ölçümler})."""
+def sequence_rows(sequence, outputs, occluded_sequence, hidden=None):
+    """Sekansın yöntem başına tablo satırı ve eğrileri. Döner: (satırlar, {yöntem: ölçümler}).
+
+    hidden verilirse (yapay kapanma) satırlara recovery, after_success_auc ve tracked_before eklenir.
+    """
     rows, measured = [], {}
+    before = None
+    if hidden is not None and REFERENCE in outputs:
+        before = int(tracked_before(sequence, outputs[REFERENCE]["boxes"], hidden))
     for name, output in outputs.items():
         scores = score_boxes(sequence, output["boxes"])
         measured[name] = scores
@@ -138,11 +176,16 @@ def sequence_rows(sequence, outputs, occluded_sequence):
             "frames": len(sequence), "success_auc": scores["success_auc"], "precision20": scores["precision20"],
             "occluded_share": float(output["occluded"].mean()), "seconds": output["seconds"],
         })
+        if hidden is not None:
+            rows[-1].update(occlusion_scores(sequence, output["boxes"], hidden),
+                            hidden_frames=int(np.sum(hidden)), tracked_before=before)
     return rows, measured
 
 
 def _mean(rows, key):
-    return float(np.mean([row[key] for row in rows])) if rows else float("nan")
+    """NaN olan (ölçülemeyen) satırlar atlanır."""
+    values = [row[key] for row in rows if not np.isnan(row[key])]
+    return float(np.mean(values)) if values else float("nan")
 
 
 def summarize(rows, reference=REFERENCE):
@@ -167,6 +210,14 @@ def summarize(rows, reference=REFERENCE):
             "fps": sum(row["frames"] for row in mine) / max(sum(row["seconds"] for row in mine), 1e-9),
             "worse_than_reference": worse, "better_than_reference": better,
         })
+        if "recovery" in mine[0]:
+            tracked = [row for row in mine if row["tracked_before"]]
+            summary[-1].update({
+                "recovery": _mean(mine, "recovery"), "after_success_auc": _mean(mine, "after_success_auc"),
+                # takipçinin kapanmadan hemen önce hedefte olduğu sekanslar: geri bulmanın anlamlı olduğu durum
+                "tracked_sequences": len(tracked), "tracked_recovery": _mean(tracked, "recovery"),
+                "tracked_after_success_auc": _mean(tracked, "after_success_auc"),
+            })
     return summary
 
 
@@ -181,4 +232,12 @@ def format_summary(summary):
         lines.append(f"{s['method']:16s} {s['sequences']:6d} {s['success_auc']:6.3f} {s['precision20']:6.3f} | "
                      f"{s['occlusion_sequences']:9d} {s['occlusion_success_auc']:6.3f} "
                      f"{s['occlusion_precision20']:6.3f} | {s['fps']:6.1f} {worse:>5s} {better:>4s}")
+    if summary and "recovery" in summary[0]:
+        header = (f"{'yöntem':16s} {'geri bulma':>10s} {'sonrası AUC':>11s} | {'kapanma öncesi hedefte':>22s} "
+                  f"{'geri bulma':>10s} {'sonrası AUC':>11s}")
+        lines += ["", header, "-" * len(header)]
+        for s in summary:
+            lines.append(f"{s['method']:16s} {s['recovery']:10.3f} {s['after_success_auc']:11.3f} | "
+                         f"{s['tracked_sequences']:22d} {s['tracked_recovery']:10.3f} "
+                         f"{s['tracked_after_success_auc']:11.3f}")
     return "\n".join(lines)
