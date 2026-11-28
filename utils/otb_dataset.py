@@ -13,6 +13,7 @@ Kare ile etiketin yanlış eşleşmesi hata vermeden bütün sonuçları bozar. 
 
 Koordinatlar dosyadaki gibi bırakılır (kaydırma yapılmaz).
 """
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,9 +22,10 @@ import cv2
 import numpy as np
 
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent / "datasets" / "OTB100" / "sequences"
+SPLIT_FILE = Path(__file__).resolve().parent.parent / "configs" / "otb_split.json"
 
 # Etiketi karelerin yalnızca bir bölümünü kapsayan sekanslar: (ilk kare, son kare), sıra 1'den başlar.
-# Kutular her iki olası hizalamayla (baştan / sondan) karelere çizilip örnek karelerde gözle doğrulandı.
+# Kaynak: resmî tracker_benchmark/datasets.html (arşiv kopyası); örnek karelerde gözle de doğrulandı.
 LABELED_RANGES = {
     "David": (300, 770),
     "Football1": (1, 74),
@@ -100,6 +102,18 @@ def _targets(root):
 def list_sequences(root=DEFAULT_ROOT):
     """Yüklenebilecek hedef adları."""
     return list(_targets(root))
+
+
+def load_split(part, occlusion_only=False, path=SPLIT_FILE):
+    """Sabit bölmedeki hedef adları. part: "train", "val" veya "test".
+
+    Listede henüz indirilmemiş sekanslar olabilir; list_sequences() ile karşılaştırın.
+    """
+    split = json.loads(Path(path).read_text(encoding="utf-8"))
+    if part not in ("train", "val", "test"):
+        raise KeyError(f"Bilinmeyen bölme: {part}")
+    names = split[part]
+    return [n for n in names if n in split["occlusion"]] if occlusion_only else names
 
 
 def load_sequence(name, root=DEFAULT_ROOT):

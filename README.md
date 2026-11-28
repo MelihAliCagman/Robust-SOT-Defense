@@ -141,6 +141,8 @@ python scripts/check_otb.py --preview David Jogging.2
 ```
 Kodda sekanslar [utils/otb_dataset.py](utils/otb_dataset.py) ile okunur (`list_sequences()`, `load_sequence("David")`). Okuyucu kare ve etiket sayısı beklenmedik biçimde uyuşmazsa hata verir; David'de etiketler 300. kareden başlar. Gerçek kutusu geçersiz kareler `Sequence.valid` ile işaretlenir ve değerlendirmede sayılmamalıdır.
 
+Eğitim, doğrulama ve test bölmesi [configs/otb_split.json](configs/otb_split.json) dosyasında sabittir (`load_split("val")`); [scripts/make_otb_split.py](scripts/make_otb_split.py) ile üretilmiştir. Aynı sahne veya kişiden gelen sekanslar aynı bölmededir. Test listesi, bu veri üzerinde hiçbir ayar ve eğitim yapılmadan belirlenmiştir.
+
 Resmî site erişilemediği için betik Internet Archive kopyalarını indirir; bazı sekansların arşiv kopyası yoktur. Veri bu depoya dahil değildir ve buradan dağıtılmaz. Veri setinin hakları sahiplerine aittir; kullanım koşulları bu projede doğrulanmamıştır.
 
 ## Depo yapısı
