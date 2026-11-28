@@ -6,11 +6,11 @@ import matplotlib.pyplot as plt
 from sklearn.metrics import roc_auc_score, roc_curve
 
 
-def plot_learning_curve(history, path, best_epoch=None):
+def plot_learning_curve(history, path, best_epoch=None, train_label="eğitim kaybı (L2 cezası dahil)"):
     """history: [{"epoch": 1, "train_loss": .., "val_loss": ..}, ...]; val_loss olmayabilir."""
     epochs = [row["epoch"] for row in history]
     figure, axis = plt.subplots(figsize=(7, 4))
-    axis.plot(epochs, [row["train_loss"] for row in history], label="eğitim kaybı (L2 cezası dahil)")
+    axis.plot(epochs, [row["train_loss"] for row in history], label=train_label)
     if history and history[0].get("val_loss") is not None:
         axis.plot(epochs, [row["val_loss"] for row in history], label="doğrulama kaybı")
     if best_epoch is not None:

@@ -151,8 +151,24 @@ python scripts/run_benchmark.py --split val
 # Birkaç ayarı birlikte karşılaştırma
 python scripts/run_benchmark.py --split val --methods takipci esik:0.45 "esik:0.3,surdur" "esik:0.3,onay=3"
 ```
+`--synthetic_occlusion`: her sekanstan alınan bir kesite, hangi karelerde olduğu bilinen yapay bir engel eklenir ([utils/otb_occlusion.py](utils/otb_occlusion.py)); geri bulma oranı ve kapanma sonrası AUC de ölçülür. Engeller gerçek kapanmanın yerini tutmaz.
+
 `,surdur`: kapanmada takipçi durdurulmaz, kendi toparlanırsa ona dönülür. `,onay=N`: kapanma ancak art arda N güvenilmeyen kareden sonra ilan edilir. İkisi de verilmezse takipçi ilk güvenilmeyen karede durdurulur.
 Her yöntem için Success AUC, Precision@20, FPS, kapanma etiketli sekansların ayrı ortalaması ve takipçi tek başınadan kötü/iyi olunan sekans sayısı raporlanır. Başarı, hassasiyet ve takipçi skorunun ROC grafiği ile bütün tahmin kutuları `experiments/` altına kaydedilir. Test bölmesi yalnızca nihai ölçüm içindir: test sekansı içeren her koşu `--final` ister. OTB hangi karelerin kapalı olduğunu belirtmediği için burada Recovery ölçülmez.
+
+### Güven modeli eğitimi (PyTorch, `requirements-gpu.txt`)
+```
+# Eğitim ve doğrulama sekanslarından veri (test bölmesinden veri çıkarılmaz)
+python scripts/dump_otb_features.py --split train --occlusion_seeds 100 101 102
+python scripts/dump_otb_features.py --split val --occlusion_seeds 100
+
+# Eğitim kodunun kontrolleri: başlangıç kaybı yaklaşık ln 2, küçük örnekte aşırı uyum
+python scripts/check_training.py datasets/features/otb_train.npz
+
+# Bütün güven modellerini eğitip doğrulamada karşılaştırma
+python scripts/train_confidence.py --train datasets/features/otb_train.npz --val datasets/features/otb_val.npz
+```
+Modeller: elle geri yayılımlı NumPy ağı ([core/numpy_mlp.py](core/numpy_mlp.py)), doğrusal sınıflandırıcı, MLP, RNN, LSTM, GRU ve Transformer encoder ([core/torch_models.py](core/torch_models.py)); ortak eğitim döngüsü [core/torch_trainer.py](core/torch_trainer.py). Hiperparametre deneyleri ve bu modellerle uçtan uca takip ölçümü henüz yapılmadı.
 
 Resmî site erişilemediği için betik Internet Archive kopyalarını indirir; bazı sekansların arşiv kopyası yoktur. Veri bu depoya dahil değildir ve buradan dağıtılmaz. Veri setinin hakları sahiplerine aittir; kullanım koşulları bu projede doğrulanmamıştır.
 
