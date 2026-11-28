@@ -52,35 +52,49 @@ def open_url(url):
     return urllib.request.urlopen(request, timeout=300)
 
 
-def find_snapshots():
-    """{sekans adı: ham zip kopyasının indirme adresi}"""
-    with open_url(CDX_URL) as response:
-        rows = json.load(response)[1:]  # ilk satır sütun adları
+def find_snapshots(attempts=3):
+    """{sekans adı: ham zip kopyalarının indirme adresleri, yeniden eskiye}
+
+    Aynı dosyanın birden çok kopyası olabilir; bazılarının en yenisi yarım ya da bozuktur.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            with open_url(CDX_URL) as response:
+                rows = json.load(response)[1:]  # ilk satır sütun adları
+            break
+        except Exception as error:  # arşiv dizini geçici olarak 503 verebiliyor
+            if attempt == attempts:
+                raise
+            print(f"  arşiv dizini: {error} (deneme {attempt})", flush=True)
+            time.sleep(15 * attempt)
     snapshots = {}
-    for original, timestamp in sorted(rows, key=lambda row: row[1]):
+    for original, timestamp in sorted(rows, key=lambda row: row[1], reverse=True):
         match = re.search(r"/seq/([A-Za-z0-9]+)\.zip$", original)
         if match:  # "id_": Wayback sayfası eklenmeden dosyanın kendisi
-            snapshots[match.group(1)] = f"https://web.archive.org/web/{timestamp}id_/{original}"
+            url = f"https://web.archive.org/web/{timestamp}id_/{original}"
+            snapshots.setdefault(match.group(1), []).append(url)
     return snapshots
 
 
-def download(name, url, attempts=3):
-    """Arşivi indirir. Başarılıysa zip yolunu, değilse None döndürür."""
+def download(name, urls, attempts=2):
+    """Kopyaları sırayla dener. Başarılıysa zip yolunu, değilse None döndürür."""
     target = ZIP_DIR / f"{name}.zip"
     if target.exists() and is_valid_zip(target):
         return target
     partial = target.with_suffix(".part")
-    for attempt in range(1, attempts + 1):
-        try:
-            with open_url(url) as response, open(partial, "wb") as out:
-                shutil.copyfileobj(response, out)
-            if is_valid_zip(partial):
-                partial.replace(target)
-                return target
-            print(f"  {name}: bozuk arşiv (deneme {attempt})", flush=True)
-        except Exception as error:  # ağ hataları: bekleyip tekrar dene
-            print(f"  {name}: {error} (deneme {attempt})", flush=True)
-        time.sleep(15 * attempt)
+    for number, url in enumerate(urls, 1):
+        label = f"{name}: kopya {number}/{len(urls)}"
+        for attempt in range(1, attempts + 1):
+            try:
+                with open_url(url) as response, open(partial, "wb") as out:
+                    shutil.copyfileobj(response, out)
+                if is_valid_zip(partial):
+                    partial.replace(target)
+                    return target
+                print(f"  {label}: bozuk arşiv (deneme {attempt})", flush=True)
+            except Exception as error:  # ağ hataları: bekleyip tekrar dene
+                print(f"  {label}: {error} (deneme {attempt})", flush=True)
+            time.sleep(10 * attempt)
     partial.unlink(missing_ok=True)
     return None
 

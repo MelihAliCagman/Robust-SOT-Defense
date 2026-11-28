@@ -149,8 +149,9 @@ Eğitim, doğrulama ve test bölmesi [configs/otb_split.json](configs/otb_split.
 python scripts/run_benchmark.py --split val
 
 # Birkaç ayarı birlikte karşılaştırma
-python scripts/run_benchmark.py --split val --methods takipci esik:0.3 esik:0.45 aramasiz:0.45
+python scripts/run_benchmark.py --split val --methods takipci esik:0.45 "esik:0.3,surdur" "esik:0.3,onay=3"
 ```
+`,surdur`: kapanmada takipçi durdurulmaz, kendi toparlanırsa ona dönülür. `,onay=N`: kapanma ancak art arda N güvenilmeyen kareden sonra ilan edilir. İkisi de verilmezse takipçi ilk güvenilmeyen karede durdurulur.
 Her yöntem için Success AUC, Precision@20, FPS, kapanma etiketli sekansların ayrı ortalaması ve takipçi tek başınadan kötü/iyi olunan sekans sayısı raporlanır. Başarı, hassasiyet ve takipçi skorunun ROC grafiği ile bütün tahmin kutuları `experiments/` altına kaydedilir. Test bölmesi yalnızca nihai ölçüm içindir: test sekansı içeren her koşu `--final` ister. OTB hangi karelerin kapalı olduğunu belirtmediği için burada Recovery ölçülmez.
 
 Resmî site erişilemediği için betik Internet Archive kopyalarını indirir; bazı sekansların arşiv kopyası yoktur. Veri bu depoya dahil değildir ve buradan dağıtılmaz. Veri setinin hakları sahiplerine aittir; kullanım koşulları bu projede doğrulanmamıştır.

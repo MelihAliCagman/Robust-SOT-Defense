@@ -3,6 +3,7 @@
 Kullanım:
     python scripts/run_benchmark.py --split val
     python scripts/run_benchmark.py --split val --methods takipci esik:0.3 esik:0.45 aramasiz:0.45
+    python scripts/run_benchmark.py --split val --methods takipci esik:0.3,surdur,onay=3
     python scripts/run_benchmark.py --split val --methods takipci ogrenilmis --net confidence_net.pkl
     python scripts/run_benchmark.py --sequences David Jogging.1 --max_frames 100
 
@@ -69,9 +70,13 @@ def select_sequences(args, available):
     return names, missing
 
 
+def uses_net(specs):
+    return any(spec.split(",")[0] == "ogrenilmis" for spec in specs)
+
+
 def build_methods(args):
     net, net_thr = None, None
-    if "ogrenilmis" in args.methods:
+    if uses_net(args.methods):
         if not args.net:
             raise SystemExit("ogrenilmis yöntemi için --net verin")
         net = ConfidenceNet.load(args.net)
@@ -111,10 +116,10 @@ def main(argv=None):
 
     params = {"split": args.split, "occlusion_only": args.occlusion_only, "final": args.final,
               "methods": [m.name for m in methods], "sequences": names, "missing_sequences": missing,
-              "max_frames": args.max_frames, "tracker_config": asdict(Config()), "threshold_net": net_thr}
+              "max_frames": args.max_frames, "tracker_config_defaults": asdict(Config()), "threshold_net": net_thr}
     with Experiment(args.run_name, params, args.log_dir) as run:
         run.add_input("tracker_model", args.model)
-        if "ogrenilmis" in args.methods:
+        if uses_net(args.methods):
             run.add_input("net", args.net)
             run.add_input("thresholds", args.thresholds)
 

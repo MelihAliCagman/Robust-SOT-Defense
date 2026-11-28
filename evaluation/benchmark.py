@@ -25,13 +25,32 @@ WORSE_MARGIN = 0.01                 # bundan küçük AUC farkı "aynı" sayıl�
 CORRECT_IOU = 0.5                   # güven skoru sınanırken "takipçi doğru" sayılan örtüşme
 OVERLAP_THRESHOLDS = np.linspace(0, 1, 21)
 PIXEL_THRESHOLDS = np.arange(0, 51)
-METHOD_HELP = "takipci | esik:<skor> | aramasiz:<skor> | ogrenilmis"
+METHOD_HELP = ("takipci | esik:<skor> | aramasiz:<skor> | ogrenilmis; "
+               "sistem yöntemlerine ek seçenek: ,surdur (takipçi durdurulmaz) ve ,onay=<kare>")
 
 
 @dataclass(frozen=True)
 class Method:
     name: str
     run: Callable  # (kareler, ilk_kutu, takipçi) -> kare başına sonuç listesi
+
+
+def _parse_options(spec, options):
+    """["surdur", "onay=3"] -> Config alanları.
+
+    Seçenek verilmeyen alanlar Config varsayılanından değil buradan gelir: varsayılanlar değişse de
+    bir yöntem tanımının anlamı (ve kayıtlı koşuların tekrarı) değişmez.
+    """
+    fields = {"keep_tracking": False, "confirm_frames": 1}
+    for option in options:
+        key, _, value = option.partition("=")
+        if option == "surdur":
+            fields["keep_tracking"] = True
+        elif key == "onay" and value.isdigit() and int(value) >= 1:
+            fields["confirm_frames"] = int(value)
+        else:
+            raise ValueError(f"Bilinmeyen yöntem seçeneği: {option!r} ({spec!r})")
+    return fields
 
 
 def parse_method(spec, net=None, net_thr=None):
@@ -41,17 +60,22 @@ def parse_method(spec, net=None, net_thr=None):
     esik:0.45        sistemimiz: skor eşiği + Kalman + yeniden yakalama
     aramasiz:0.45    aynı sistem, yeniden yakalama kapalı
     ogrenilmis       sistemimiz, karar öğrenilmiş güven ağından (net ve net_thr gerekir)
+    Sistem yöntemlerine virgülle seçenek eklenir: "esik:0.3,surdur,onay=3"
+    surdur yoksa kapanmada takipçi durdurulur; onay yoksa ilk güvenilmeyen karede kapanma ilan edilir.
     """
     if spec == REFERENCE:
         return Method(spec, run_baseline)
-    if spec == "ogrenilmis":
+    base, *options = spec.split(",")
+    fields = _parse_options(spec, options)
+    if base == "ogrenilmis":
         if net is None or net_thr is None:
             raise ValueError("ogrenilmis yöntemi için eğitilmiş ağ ve eşiği gerekir")
+        learned_cfg = Config(**fields)
         return Method(spec, lambda frames, box, tracker: run_pipeline(
-            frames, box, tracker, Config(), gate=LearnedGate(net, net_thr)))
-    kind, _, value = spec.partition(":")
+            frames, box, tracker, learned_cfg, gate=LearnedGate(net, net_thr)))
+    kind, _, value = base.partition(":")
     if kind in ("esik", "aramasiz") and value:
-        cfg = Config(score_thr=float(value))
+        cfg = Config(score_thr=float(value), **fields)
         return Method(spec, lambda frames, box, tracker: run_pipeline(
             frames, box, tracker, cfg, redetect=kind == "esik"))
     raise ValueError(f"Bilinmeyen yöntem: {spec!r} (beklenen: {METHOD_HELP})")

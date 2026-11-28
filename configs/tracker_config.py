@@ -7,6 +7,8 @@ class Config:
     # güven kararı
     score_thr: float = 0.45            # skor bunun altındaysa kapanma şüphesi
     template_update_thr: float = 0.6   # aranan görüntü yalnızca skor bunun üstündeyken güncellenir
+    confirm_frames: int = 1            # kapanma, art arda bu kadar güvenilmeyen kareden sonra ilan edilir
+    keep_tracking: bool = False        # True: kapanmada takipçi arkada çalışmaya devam eder, toparlanırsa ona dönülür
 
     # yeniden yakalama
     redetect_thr: float = 0.55         # şablon eşleşmesi (NCC) eşiği

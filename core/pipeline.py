@@ -1,8 +1,12 @@
 """Takip durum makinesi.
 
-TRACKING: takipçi çalışır. "Kapı" çıktıya güvenirse Kalman güncellenir.
-OCCLUDED: takipçi durdurulur, kutu Kalman tahminidir; büyüyen pencerede hedef aranır.
-          Aday bulunur ve takipçi onu doğrularsa TRACKING durumuna dönülür.
+TRACKING: takipçi çalışır. "Kapı" çıktıya güvenirse Kalman güncellenir. Güvenmediği kareler art arda
+          cfg.confirm_frames sayısına ulaşınca kapanma ilan edilir; o ana kadar takipçinin kutusu
+          gösterilir ama Kalman bu kutuyla beslenmez.
+OCCLUDED: kutu Kalman tahminidir; büyüyen pencerede hedef aranır. Aday bulunur ve takipçi onu
+          doğrularsa TRACKING durumuna dönülür.
+          cfg.keep_tracking kapalıysa takipçi bu sırada durur. Açıksa arkada çalışmaya devam eder ve
+          kapı yeniden güvenirse ona dönülür; adaylar ikinci bir takipçiyle sınanır.
 
 Her kare için sonuç sözlüğü: box [x, y, w, h], state, score, ncc.
 Kapanma kararı varsayılan olarak skor eşiğidir; öğrenilmiş güven ağı gate parametresiyle verilir.
@@ -75,9 +79,13 @@ def _try_reacquire(frame, tracker, kalman, templ, predicted_box, cfg):
 def run_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None):
     """Güvenlik katmanlı takip (A1: redetect=False, A3: redetect=True).
 
+    tracker: init ve update; cfg.keep_tracking açıksa ayrıca spawn() gerekir.
+
     gate(score, ncc, box, prev_box) -> True ise "güvenilir".
     gate verilmezse karar score >= cfg.score_thr ile alınır.
     """
+    if cfg.confirm_frames < 1:
+        raise ValueError("confirm_frames en az 1 olmalı")
     tracker.init(frames[0], init_box)
     kalman = Kalman2D(init_box, cfg.kalman_q_pos, cfg.kalman_q_vel, cfg.kalman_r, cfg.vel_decay)
     templ = _crop(frames[0], init_box)  # yeniden yakalamada aranan görüntü (güncellenir)
@@ -85,49 +93,70 @@ def run_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None):
     if gate is not None and hasattr(gate, "reset"):
         gate.reset()
 
-    state, occluded_count, last_good = TRACKING, 0, list(init_box)
+    state, occluded_count, low_count, last_good = TRACKING, 0, 0, list(init_box)
     results = [_result(list(init_box), TRACKING, 1.0, 1.0)]
+
+    def is_trusted(frame, ok, box, score):
+        if not ok:
+            return False
+        if gate is not None:
+            return gate(score, ncc_to_template(frame, box, first_templ), box, last_good)
+        return score >= cfg.score_thr
+
+    def accept(frame, box, score):
+        """Güvenilen takipçi çıktısı: Kalman ve (skor çok yüksekse) aranan görüntü güncellenir."""
+        nonlocal templ, last_good, low_count
+        kalman.predict()
+        kalman.update(box)
+        last_good, low_count = box, 0
+        if score >= cfg.template_update_thr:  # şablon yalnızca çok güvenilen karede güncellenir
+            crop = _crop(frame, box)
+            if crop.size:
+                templ = crop
+        results.append(_result(box, TRACKING, score, 0.0))
 
     for frame in frames[1:]:
         if state == TRACKING:
             ok, box, score = tracker.update(frame)
-            if not ok:
-                trusted = False
-            elif gate is not None:
-                trusted = gate(score, ncc_to_template(frame, box, first_templ), box, last_good)
-            else:
-                trusted = score >= cfg.score_thr
-
-            if trusted:
-                kalman.predict()
-                kalman.update(box)
-                last_good = box
-                if score >= cfg.template_update_thr:  # şablon yalnızca çok güvenilen karede güncellenir
-                    crop = _crop(frame, box)
-                    if crop.size:
-                        templ = crop
-                results.append(_result(box, TRACKING, score, 0.0))
+            if is_trusted(frame, ok, box, score):
+                accept(frame, box, score)
+                continue
+            low_count += 1
+            if low_count < cfg.confirm_frames:  # alarm henüz kesinleşmedi
+                predicted_box = kalman.predict()
+                results.append(_result(box if ok else predicted_box, TRACKING, score, 0.0))
             else:
                 state, occluded_count = OCCLUDED, 0
                 results.append(_result(kalman.predict(damp=True), OCCLUDED, score, 0.0))
             continue
 
         # kapanma durumu
+        shadow_score = 0.0
+        if cfg.keep_tracking:  # takipçi arkada çalışır; kendi toparlanırsa ona dönülür
+            ok, box, shadow_score = tracker.update(frame)
+            if is_trusted(frame, ok, box, shadow_score):
+                state = TRACKING
+                accept(frame, box, shadow_score)
+                continue
+
         occluded_count += 1
         if occluded_count > cfg.max_occluded_frames:  # pes et: arama yok, hedef kayıp
-            results.append(_result(list(LOST_BOX), OCCLUDED, 0.0, -1.0))
+            results.append(_result(list(LOST_BOX), OCCLUDED, shadow_score, -1.0))
             continue
 
         predicted_box = kalman.predict(damp=True)
         candidate, score, ncc = None, 0.0, -1.0
         if redetect:
-            candidate, score, ncc = _try_reacquire(frame, tracker, kalman, templ, predicted_box, cfg)
+            # keep_tracking açıkken asıl takipçinin durumu bozulmasın diye aday ayrı takipçiyle sınanır
+            verifier = tracker.spawn() if cfg.keep_tracking else tracker
+            candidate, score, ncc = _try_reacquire(frame, verifier, kalman, templ, predicted_box, cfg)
 
         if candidate is None:
-            results.append(_result(predicted_box, OCCLUDED, 0.0, ncc))
+            results.append(_result(predicted_box, OCCLUDED, shadow_score, ncc))
         else:
+            tracker = verifier
             kalman.update(candidate)
-            last_good, state = candidate, TRACKING
+            last_good, state, low_count = candidate, TRACKING, 0
             if gate is not None and hasattr(gate, "reset"):
                 gate.reset()  # takipçi yeniden başladı: kapı kapanma öncesi geçmişi unutsun
             results.append(_result(candidate, TRACKING, score, ncc))

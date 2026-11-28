@@ -21,6 +21,10 @@ class OpenCVTracker:
         params.backbone, params.neckhead = self.nano_backbone, self.nano_head
         return cv2.TrackerNano_create(params)
 
+    def spawn(self):
+        """Aynı ayarlarla, henüz başlatılmamış ikinci bir takipçi (bu nesnenin durumuna dokunmaz)."""
+        return OpenCVTracker(self.kind, self.model_path, self.nano_backbone, self.nano_head)
+
     def init(self, frame, box):
         """Takipçiyi sıfırdan oluşturup verilen kutuya kilitler. box: [x, y, w, h]"""
         self.tracker = self._create()

@@ -44,7 +44,7 @@ def parse_args():
 
 def panel_title(name, result):
     if name == SYSTEM_NAME and result["state"] == OCCLUDED:
-        return f"{name}  KAPALI (takipci durduruldu, Kalman tahmini)"  # OpenCV Türkçe harf çizemez
+        return f"{name}  KAPALI (Kalman tahmini)"  # OpenCV Türkçe harf çizemez
     return f"{name}  skor={result['score']:.2f}"
 
 
