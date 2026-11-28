@@ -7,7 +7,10 @@ LOST_CENTER_ERROR = 1e9  # kayıp karede merkez hatası
 
 
 def per_frame(preds, gts):
-    """Kare başına (IoU dizisi, merkez hatası dizisi). Genişliği 0 olan tahmin "kayıp" sayılır."""
+    """Kare başına (IoU dizisi, merkez hatası dizisi). Genişliği 0 olan tahmin "kayıp" sayılır.
+
+    Gerçek kutusu geçersiz kareler burada ayıklanmaz; sonuçlar Sequence.valid ile süzülmelidir.
+    """
     ious, errors = [], []
     for pred, gt in zip(preds, gts):
         if pred[2] <= 0:

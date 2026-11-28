@@ -135,16 +135,21 @@ Videoda yeşil kutu takibi, kırmızı kutu kapanma durumundaki Kalman tahminini
 ## OTB100 verisi
 ```
 python scripts/download_otb.py
+
+# İnen veriyi denetle; istenirse seçilen sekansların kutularını çizip gözle kontrol et
+python scripts/check_otb.py --preview David Jogging.2
 ```
+Kodda sekanslar [utils/otb_dataset.py](utils/otb_dataset.py) ile okunur (`list_sequences()`, `load_sequence("David")`). Okuyucu kare ve etiket sayısı beklenmedik biçimde uyuşmazsa hata verir; David'de etiketler 300. kareden başlar. Gerçek kutusu geçersiz kareler `Sequence.valid` ile işaretlenir ve değerlendirmede sayılmamalıdır.
+
 Resmî site erişilemediği için betik Internet Archive kopyalarını indirir; bazı sekansların arşiv kopyası yoktur. Veri bu depoya dahil değildir ve buradan dağıtılmaz. Veri setinin hakları sahiplerine aittir; kullanım koşulları bu projede doğrulanmamıştır.
 
 ## Depo yapısı
 ```
 configs/       eşikler ve ayarlar
 core/          takipçi sarmalayıcı, Kalman, özellikler, güven ağı, durum makinesi
-utils/         kutu işlemleri, video okuma ve argümanları, çizim, sentetik sahne ve kapanma, renkten yaklaşık etiket
+utils/         kutu işlemleri, OTB okuyucu, video okuma ve argümanları, çizim, sentetik sahne ve kapanma, renkten yaklaşık etiket
 evaluation/    metrikler, deney kaydı, grafikler
-scripts/       kurulum kontrolü, test, video çalıştırma, eğitim, karşılaştırma, veri indirme
+scripts/       kurulum kontrolü, test, video çalıştırma, eğitim, karşılaştırma, veri indirme ve denetleme
 ```
 
 ## Yapay zeka kullanımı
