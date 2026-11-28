@@ -23,6 +23,23 @@ def plot_learning_curve(history, path, best_epoch=None):
     plt.close(figure)
 
 
+def plot_curves(x, curves_by_name, path, x_label, y_label, title=None):
+    """Aynı eksende birden çok eğri (OTB başarı ve hassasiyet grafikleri). curves_by_name: {ad: y dizisi}."""
+    figure, axis = plt.subplots(figsize=(6, 4.5))
+    for name, values in curves_by_name.items():
+        axis.plot(x, values, label=name)
+    axis.set_xlabel(x_label)
+    axis.set_ylabel(y_label)
+    axis.set_ylim(0, 1)
+    if title:
+        axis.set_title(title)
+    axis.legend()
+    axis.grid(alpha=0.3)
+    figure.tight_layout()
+    figure.savefig(path, dpi=130)
+    plt.close(figure)
+
+
 def plot_roc(labels, scores_by_name, path):
     """labels: 0/1; scores_by_name: {model adı: skor dizisi}."""
     figure, axis = plt.subplots(figsize=(5, 5))

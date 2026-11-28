@@ -1,0 +1,160 @@
+"""Sekans kümesinde yöntem karşılaştırması (OTB "tek geçiş" düzeni).
+
+Takipçi ilk karenin gerçek kutusuyla başlatılır ve sona kadar bir daha düzeltilmez.
+- Success AUC ve Precision@20 önce her sekansta, sonra sekanslar üzerinden ortalanır
+  (uzun sekanslar ağırlık kazanmaz). Gerçek kutusu geçersiz kareler sayılmaz.
+- "Kötü / iyi sekans": referans yönteme göre AUC farkı WORSE_MARGIN'i aşan sekans sayısı.
+- FPS: toplam kare / toplam takip süresi. Kareler önceden belleğe alınır (diskten okuma sayılmaz).
+  Bilgisayarda başka iş varsa FPS düşer. Kapanma modunda takipçi çalışmadığı için kapalı kalan
+  kare çoksa FPS yüksek çıkar; hız karşılaştırması occluded_share ile birlikte okunmalıdır.
+- Recovery burada yoktur: OTB hangi karelerin kapalı olduğunu söylemez.
+"""
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+import numpy as np
+
+from configs.tracker_config import Config
+from core.confidence_net import LearnedGate
+from core.pipeline import run_baseline, run_pipeline
+from evaluation.metrics import per_frame, precision_at, success_auc
+
+REFERENCE = "takipci"               # karşılaştırma tabanı: takipçi tek başına
+WORSE_MARGIN = 0.01                 # bundan küçük AUC farkı "aynı" sayılır
+CORRECT_IOU = 0.5                   # güven skoru sınanırken "takipçi doğru" sayılan örtüşme
+OVERLAP_THRESHOLDS = np.linspace(0, 1, 21)
+PIXEL_THRESHOLDS = np.arange(0, 51)
+METHOD_HELP = "takipci | esik:<skor> | aramasiz:<skor> | ogrenilmis"
+
+
+@dataclass(frozen=True)
+class Method:
+    name: str
+    run: Callable  # (kareler, ilk_kutu, takipçi) -> kare başına sonuç listesi
+
+
+def parse_method(spec, net=None, net_thr=None):
+    """Yöntem tanımından Method üretir.
+
+    takipci          takipçi tek başına
+    esik:0.45        sistemimiz: skor eşiği + Kalman + yeniden yakalama
+    aramasiz:0.45    aynı sistem, yeniden yakalama kapalı
+    ogrenilmis       sistemimiz, karar öğrenilmiş güven ağından (net ve net_thr gerekir)
+    """
+    if spec == REFERENCE:
+        return Method(spec, run_baseline)
+    if spec == "ogrenilmis":
+        if net is None or net_thr is None:
+            raise ValueError("ogrenilmis yöntemi için eğitilmiş ağ ve eşiği gerekir")
+        return Method(spec, lambda frames, box, tracker: run_pipeline(
+            frames, box, tracker, Config(), gate=LearnedGate(net, net_thr)))
+    kind, _, value = spec.partition(":")
+    if kind in ("esik", "aramasiz") and value:
+        cfg = Config(score_thr=float(value))
+        return Method(spec, lambda frames, box, tracker: run_pipeline(
+            frames, box, tracker, cfg, redetect=kind == "esik"))
+    raise ValueError(f"Bilinmeyen yöntem: {spec!r} (beklenen: {METHOD_HELP})")
+
+
+def run_sequence(sequence, frames, methods, new_tracker, clock=time.perf_counter):
+    """Bir sekansta bütün yöntemleri koşar.
+
+    Döner: {yöntem adı: {"boxes": (N, 4), "scores": (N,), "occluded": (N,) bool, "seconds": float}}
+    """
+    outputs = {}
+    for method in methods:
+        tracker = new_tracker()
+        started = clock()
+        results = method.run(frames, sequence.init_box, tracker)
+        seconds = clock() - started
+        outputs[method.name] = {
+            "boxes": np.array([r["box"] for r in results], dtype=float),
+            "scores": np.array([r["score"] for r in results], dtype=float),
+            "occluded": np.array([r["state"] != 0 for r in results]),
+            "seconds": seconds,
+        }
+    return outputs
+
+
+def score_boxes(sequence, boxes):
+    """Tahmin kutularını gerçek kutularla ölçer (yalnızca geçerli karelerde)."""
+    if len(boxes) != len(sequence):
+        raise ValueError(f"{sequence.name}: {len(sequence)} kare için {len(boxes)} tahmin")
+    ious, errors = per_frame(boxes.tolist(), sequence.boxes.tolist())
+    ious, errors = ious[sequence.valid], errors[sequence.valid]
+    return {
+        "success_auc": success_auc(ious),
+        "precision20": precision_at(errors),
+        "success_curve": np.array([(ious > t).mean() for t in OVERLAP_THRESHOLDS]),
+        "precision_curve": np.array([(errors <= t).mean() for t in PIXEL_THRESHOLDS]),
+    }
+
+
+def confidence_samples(sequence, output):
+    """Takipçi skorunun ayırt ediciliği için (etiket, skor) çiftleri.
+
+    Etiket 1: takipçi kutusu doğru (IoU >= CORRECT_IOU). İlk kare (başlatma) ve geçersiz kareler atlanır.
+    output: REFERENCE yönteminin çıktısı.
+    """
+    ious, _ = per_frame(output["boxes"].tolist(), sequence.boxes.tolist())
+    keep = sequence.valid.copy()
+    keep[0] = False
+    return (ious[keep] >= CORRECT_IOU).astype(int), output["scores"][keep]
+
+
+def sequence_rows(sequence, outputs, occluded_sequence):
+    """Sekansın yöntem başına tablo satırı ve eğrileri. Döner: (satırlar, {yöntem: ölçümler})."""
+    rows, measured = [], {}
+    for name, output in outputs.items():
+        scores = score_boxes(sequence, output["boxes"])
+        measured[name] = scores
+        rows.append({
+            "sequence": sequence.name, "method": name, "occlusion": int(occluded_sequence),
+            "frames": len(sequence), "success_auc": scores["success_auc"], "precision20": scores["precision20"],
+            "occluded_share": float(output["occluded"].mean()), "seconds": output["seconds"],
+        })
+    return rows, measured
+
+
+def _mean(rows, key):
+    return float(np.mean([row[key] for row in rows])) if rows else float("nan")
+
+
+def summarize(rows, reference=REFERENCE):
+    """Sekans satırlarından yöntem başına özet. Referans koşulmadıysa kötü/iyi sayıları None olur."""
+    methods = list(dict.fromkeys(row["method"] for row in rows))
+    base = {row["sequence"]: row["success_auc"] for row in rows if row["method"] == reference}
+    summary = []
+    for method in methods:
+        mine = [row for row in rows if row["method"] == method]
+        occluded = [row for row in mine if row["occlusion"]]
+        worse = better = None
+        if base and method != reference:
+            differences = [row["success_auc"] - base[row["sequence"]] for row in mine]
+            worse = sum(d < -WORSE_MARGIN for d in differences)
+            better = sum(d > WORSE_MARGIN for d in differences)
+        summary.append({
+            "method": method, "sequences": len(mine),
+            "success_auc": _mean(mine, "success_auc"), "precision20": _mean(mine, "precision20"),
+            "occlusion_sequences": len(occluded),
+            "occlusion_success_auc": _mean(occluded, "success_auc"),
+            "occlusion_precision20": _mean(occluded, "precision20"),
+            "fps": sum(row["frames"] for row in mine) / max(sum(row["seconds"] for row in mine), 1e-9),
+            "worse_than_reference": worse, "better_than_reference": better,
+        })
+    return summary
+
+
+def format_summary(summary):
+    """Özetin ekranda okunacak tablosu."""
+    header = (f"{'yöntem':16s} {'sekans':>6s} {'AUC':>6s} {'P@20':>6s} | {'kapanmalı':>9s} {'AUC':>6s} "
+              f"{'P@20':>6s} | {'FPS':>6s} {'kötü':>5s} {'iyi':>4s}")
+    lines = [header, "-" * len(header)]
+    for s in summary:
+        worse = "-" if s["worse_than_reference"] is None else str(s["worse_than_reference"])
+        better = "-" if s["better_than_reference"] is None else str(s["better_than_reference"])
+        lines.append(f"{s['method']:16s} {s['sequences']:6d} {s['success_auc']:6.3f} {s['precision20']:6.3f} | "
+                     f"{s['occlusion_sequences']:9d} {s['occlusion_success_auc']:6.3f} "
+                     f"{s['occlusion_precision20']:6.3f} | {s['fps']:6.1f} {worse:>5s} {better:>4s}")
+    return "\n".join(lines)

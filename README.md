@@ -143,6 +143,16 @@ Kodda sekanslar [utils/otb_dataset.py](utils/otb_dataset.py) ile okunur (`list_s
 
 Eğitim, doğrulama ve test bölmesi [configs/otb_split.json](configs/otb_split.json) dosyasında sabittir (`load_split("val")`); [scripts/make_otb_split.py](scripts/make_otb_split.py) ile üretilmiştir. Aynı sahne veya kişiden gelen sekanslar aynı bölmededir. Test listesi, bu veri üzerinde hiçbir ayar ve eğitim yapılmadan belirlenmiştir.
 
+### OTB değerlendirmesi
+```
+# Doğrulama bölmesinde takipçi tek başına ve sistem
+python scripts/run_benchmark.py --split val
+
+# Birkaç ayarı birlikte karşılaştırma
+python scripts/run_benchmark.py --split val --methods takipci esik:0.3 esik:0.45 aramasiz:0.45
+```
+Her yöntem için Success AUC, Precision@20, FPS, kapanma etiketli sekansların ayrı ortalaması ve takipçi tek başınadan kötü/iyi olunan sekans sayısı raporlanır. Başarı, hassasiyet ve takipçi skorunun ROC grafiği ile bütün tahmin kutuları `experiments/` altına kaydedilir. Test bölmesi yalnızca nihai ölçüm içindir: test sekansı içeren her koşu `--final` ister. OTB hangi karelerin kapalı olduğunu belirtmediği için burada Recovery ölçülmez.
+
 Resmî site erişilemediği için betik Internet Archive kopyalarını indirir; bazı sekansların arşiv kopyası yoktur. Veri bu depoya dahil değildir ve buradan dağıtılmaz. Veri setinin hakları sahiplerine aittir; kullanım koşulları bu projede doğrulanmamıştır.
 
 ## Depo yapısı
@@ -150,7 +160,7 @@ Resmî site erişilemediği için betik Internet Archive kopyalarını indirir; 
 configs/       eşikler ve ayarlar
 core/          takipçi sarmalayıcı, Kalman, özellikler, güven ağı, durum makinesi
 utils/         kutu işlemleri, OTB okuyucu, video okuma ve argümanları, çizim, sentetik sahne ve kapanma, renkten yaklaşık etiket
-evaluation/    metrikler, deney kaydı, grafikler
+evaluation/    metrikler, sekans kümesi karşılaştırması, deney kaydı, grafikler
 scripts/       kurulum kontrolü, test, video çalıştırma, eğitim, karşılaştırma, veri indirme ve denetleme
 ```
 
