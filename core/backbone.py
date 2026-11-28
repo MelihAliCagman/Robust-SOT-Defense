@@ -11,6 +11,7 @@ class OpenCVTracker:
         self.kind, self.model_path = kind, model_path
         self.nano_backbone, self.nano_head = nano_backbone, nano_head
         self.tracker = None
+        self._empty_box = None  # takipçinin döndürdüğü alanı sıfır kutu (varsa)
 
     def _create(self):
         if self.kind == "vit":
@@ -29,8 +30,19 @@ class OpenCVTracker:
         """Takipçiyi sıfırdan oluşturup verilen kutuya kilitler. box: [x, y, w, h]"""
         self.tracker = self._create()
         self.tracker.init(frame, tuple(int(round(v)) for v in box))
+        self._empty_box = None
 
     def update(self, frame):
-        """Döner: (başarılı mı, [x, y, w, h], güven skoru)."""
+        """Döner: (başarılı mı, [x, y, w, h], güven skoru).
+
+        OpenCV takipçisi alanı sıfır bir kutuya düşebilir; sonraki çağrıda o kutunun çevresinden
+        boş görüntü kesip çöker. Böyle bir kutudan sonra takipçi yeniden başlatılana (init) kadar
+        çalıştırılmaz ve "başarısız" döner.
+        """
+        if self._empty_box is not None:
+            return False, list(self._empty_box), 0.0
         ok, box = self.tracker.update(frame)
-        return bool(ok), [float(v) for v in box], float(self.tracker.getTrackingScore())
+        box = [float(v) for v in box]
+        if box[2] <= 0 or box[3] <= 0:
+            self._empty_box = box
+        return bool(ok), box, float(self.tracker.getTrackingScore())

@@ -27,7 +27,7 @@ WORSE_MARGIN = 0.01                 # bundan küçük AUC farkı "aynı" sayıl�
 CORRECT_IOU = 0.5                   # güven skoru sınanırken "takipçi doğru" sayılan örtüşme
 OVERLAP_THRESHOLDS = np.linspace(0, 1, 21)
 PIXEL_THRESHOLDS = np.arange(0, 51)
-METHOD_HELP = ("takipci | esik:<skor> | aramasiz:<skor> | ogrenilmis; "
+METHOD_HELP = ("takipci | esik:<skor> | aramasiz:<skor> | ogrenilmis | ag:<model>[@<eşik>]; "
                "sistem yöntemlerine ek seçenek: ,surdur (takipçi durdurulmaz) ve ,onay=<kare>")
 
 
@@ -55,13 +55,15 @@ def _parse_options(spec, options):
     return fields
 
 
-def parse_method(spec, net=None, net_thr=None):
+def parse_method(spec, net=None, net_thr=None, gates=None):
     """Yöntem tanımından Method üretir.
 
     takipci          takipçi tek başına
     esik:0.45        sistemimiz: skor eşiği + Kalman + yeniden yakalama
     aramasiz:0.45    aynı sistem, yeniden yakalama kapalı
     ogrenilmis       sistemimiz, karar öğrenilmiş güven ağından (net ve net_thr gerekir)
+    ag:lstm          karar gates içindeki modelden, doğrulamada seçilen eşiğiyle (core.model_io.load_gates)
+    ag:lstm@0.7      aynı model, verilen eşikle
     Sistem yöntemlerine virgülle seçenek eklenir: "esik:0.3,surdur,onay=3"
     surdur yoksa kapanmada takipçi durdurulur; onay yoksa ilk güvenilmeyen karede kapanma ilan edilir.
     """
@@ -76,6 +78,15 @@ def parse_method(spec, net=None, net_thr=None):
         return Method(spec, lambda frames, box, tracker: run_pipeline(
             frames, box, tracker, learned_cfg, gate=LearnedGate(net, net_thr)))
     kind, _, value = base.partition(":")
+    if kind == "ag" and value:
+        name, _, override = value.partition("@")
+        if not gates or name not in gates:
+            raise ValueError(f"{spec!r} için --gates dosyasında {name!r} modeli gerekir")
+        model, threshold = gates[name]
+        threshold = float(override) if override else threshold
+        gate_cfg = Config(**fields)
+        return Method(spec, lambda frames, box, tracker: run_pipeline(
+            frames, box, tracker, gate_cfg, gate=LearnedGate(model, threshold)))
     if kind in ("esik", "aramasiz") and value:
         cfg = Config(score_thr=float(value), **fields)
         return Method(spec, lambda frames, box, tracker: run_pipeline(

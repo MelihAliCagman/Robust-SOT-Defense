@@ -4,6 +4,7 @@ Kullanım:
     python scripts/run_benchmark.py --split val
     python scripts/run_benchmark.py --split val --methods takipci esik:0.3 esik:0.45 aramasiz:0.45
     python scripts/run_benchmark.py --split val --methods takipci esik:0.3,surdur,onay=3
+    python scripts/run_benchmark.py --split val --gates experiments/<koşu>/gates.json --methods takipci ag:lstm,surdur
     python scripts/run_benchmark.py --split val --methods takipci ogrenilmis --net confidence_net.pkl
     python scripts/run_benchmark.py --split val --synthetic_occlusion
     python scripts/run_benchmark.py --sequences David Jogging.1 --max_frames 100
@@ -28,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from configs.tracker_config import Config
 from core.backbone import OpenCVTracker
 from core.confidence_net import ConfidenceNet
+from core.model_io import load_gates
 from evaluation import benchmark
 from evaluation.experiment import Experiment
 from evaluation.plots import plot_curves, plot_roc
@@ -43,6 +45,7 @@ def parse_args(argv=None):
     parser.add_argument("--methods", nargs="+", default=["takipci", "esik:0.45"], help=benchmark.METHOD_HELP)
     parser.add_argument("--model", default="vit.onnx", help="takipçi modeli")
     parser.add_argument("--net", help="ogrenilmis yöntemi için confidence_net.pkl")
+    parser.add_argument("--gates", help="ag:<model> yöntemleri için train_confidence.py'nin gates.json dosyası")
     parser.add_argument("--thresholds", default="gate_thresholds.npz", help="ağın doğrulamada seçilen eşiği")
     parser.add_argument("--occlusion_only", action="store_true", help="yalnızca kapanma etiketli sekanslar")
     parser.add_argument("--max_frames", type=int, help="sekans başına en fazla kare (yalnızca deneme için)")
@@ -90,8 +93,9 @@ def build_methods(args):
         net = ConfidenceNet.load(args.net)
         net_thr = float(np.load(args.thresholds)["thr_p"])
     try:
-        methods = [benchmark.parse_method(spec, net, net_thr) for spec in dict.fromkeys(args.methods)]
-    except ValueError as error:
+        gates = load_gates(args.gates) if args.gates else None
+        methods = [benchmark.parse_method(spec, net, net_thr, gates) for spec in dict.fromkeys(args.methods)]
+    except (ValueError, OSError) as error:
         raise SystemExit(str(error))
     return methods, net_thr
 
@@ -129,6 +133,8 @@ def main(argv=None):
               "tracker_config_defaults": asdict(Config()), "threshold_net": net_thr}
     with Experiment(args.run_name, params, args.log_dir) as run:
         run.add_input("tracker_model", args.model)
+        if args.gates:
+            run.add_input("gates", args.gates)
         if uses_net(args.methods):
             run.add_input("net", args.net)
             run.add_input("thresholds", args.thresholds)
