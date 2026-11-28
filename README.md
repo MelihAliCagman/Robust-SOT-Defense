@@ -25,11 +25,39 @@ Kare ──► [Donuk ViT takipçi] ──► kutu + güven skoru
                                       bulunca takipçiyi yeniden başlat
 ```
 - **Takipçi:** OpenCV ViT takipçisi, hazır ağırlıklarla (bu projede eğitilmez).
-- **Öğrenilmiş kapı:** Son 8 karenin skor, skor farkı, kutu sıçraması, alan oranı ve şablon benzerliğini kullanan küçük bir tam bağlı ağ (scikit-learn MLP).
+- **Öğrenilmiş kapı:** Son 8 karenin skor, skor farkı, kutu sıçraması, alan oranı ve şablon benzerliğini kullanan modeller: ilk sürümde scikit-learn MLP; sonrasında elle geri yayılımlı NumPy ağı ve PyTorch ile doğrusal sınıflandırıcı, MLP, RNN, LSTM, GRU, Transformer encoder.
 - **Yeniden yakalama:** Şablon eşleştirme (NCC), ardından takipçi skoruyla doğrulama.
+- **Seçenekler:** kapanmada takipçi durdurulmayıp arkada çalıştırılabilir; kapanma, art arda birkaç güvenilmeyen kareden sonra ilan edilebilir.
 
 ## Güncel sonuçlar
-Ön sonuçlardır; gerçek veri seti değerlendirmesi henüz yapılmadı.
+Hepsi **ara sonuçtur**. OTB100 sayıları **doğrulama** bölmesindendir; ayarlar aynı veride karşılaştırıldığı için iyimser olabilir. **Test bölmesi henüz kullanılmadı.** Kısaca: şu an hem normal videolarda hem tam kapanmada hazır takipçiden iyi olan bir ayar yok.
+
+### OTB100, doğrulama bölmesi (19 sekans; 1 sekans indirilemedi)
+Success AUC; yapay kapanma sütunları üç farklı engel yerleşiminin ortalamasıdır. Engeller aniden beliren yapay yamalardır ve gerçek kapanmanın yerini tutmaz.
+
+| Sistem | Normal videolar | Yapay tam kapanma | Geri bulma (yapay) |
+|---|---|---|---|
+| Takipçi tek başına | 0,570 | 0,475 | 0,42 |
+| Eşik 0,30, takipçi durdurulur | 0,501 | **0,565** | **0,63** |
+| Eşik 0,30, takipçi durdurulmaz | **0,589** | 0,498 | 0,51 |
+
+- Takipçiyi durduran tasarım yapay kapanmada fayda sağlıyor, normal videolarda zarar veriyor (19 sekansın 8'inde takipçiden kötü).
+- Durdurmayan tasarım normal videolarda zararsıza yakın; oradaki 0,019'luk fark tek sekanstan geliyor (o çıkınca fark yaklaşık 0), takipçiden üstünlük gösterilmiş değil.
+- Eski varsayılan (eşik 0,45, durdurulur) normal videolarda 0,472 idi. Koddaki varsayılan henüz değiştirilmedi.
+
+### Güven modelleri
+Doğrulama karelerinde "takipçi kutusu doğru mu?" (OTB eğitim sekanslarında eğitildi, 3 tohum, model başına öğrenme oranı araması):
+
+| Takipçi skoru | Doğrusal | RNN | GRU | LSTM | MLP | NumPy ağı | Transformer |
+|---|---|---|---|---|---|---|---|
+| 0,924 | 0,936 | 0,936 | 0,934 | 0,929 | 0,928 | 0,927 | 0,921 |
+
+Satırdaki değerler AUROC'tur. **Uçtan uca takipte bu modellerin hiçbiri basit skor eşiğini geçemedi.** Karar eşiği önce kare düzeyinde F1 ile seçildi; bu eşikte modeller çok daha sık yanlış alarm veriyordu. Bunun nedeni olup olmadığını sınamak için iki modelde (doğrusal, RNN) yanlış alarm oranı düşürülen eşikler, ölçütü önceden yazılarak ayrıca denendi: sekiz ayarın hiçbiri aynı tasarımdaki skor eşiğini hem normal hem kapanmalı videolarda geçemedi. Yani yalnızca eşik seçimi bu farkı açıklamıyor; nedeni henüz bilinmiyor.
+
+Eğitim deneylerinde (MLP) belirleyici etken öğrenme oranıydı; optimizasyon yöntemleri ve öğrenme oranı planları benzer sonuç verdi, dropout sonucu hafifçe kötüleştirdi.
+
+### İlk sürümün sentetik veri sonuçları
+Aşağıdakiler eski varsayılan ayar ve scikit-learn MLP ile ölçülmüştür.
 
 **Sentetik test, kare düzeyinde "takipçi doğru mu?"** (70 videonun video bazında 42/14/14 eğitim/doğrulama/test bölmesi; eşikler doğrulamada seçildi)
 
@@ -62,13 +90,14 @@ Sonuç eşiğe çok duyarlı: sentetik veride seçilen eşik bu videoya uymuyor.
 ## Sınırlılıklar
 - Kapanma sırasında tahmin kutusu hedefin gerisinde kalabilir.
 - Yeniden yakalama piksel benzerliğine dayanır; görünüm değişirse veya benzer nesneler varsa zorlanabilir.
-- Güven ağı yalnızca sentetik veriyle eğitildi.
+- Güven modelleri yalnızca 5 sayısal özellik görüyor; görüntünün kendisine bakmıyor.
+- OTB'nin kapanma etiketi sekans düzeyindedir; hangi karelerin kapalı olduğunu söylemez.
 - OpenCV takipçisi tepki haritası vermediği için PSR gibi ölçüler kullanılamıyor.
 
 ## Planlananlar
-- OTB100 üzerinde video bazlı değerlendirme
-- PyTorch ile zamansal güven modelleri ve karşılaştırmaları
-- CNN tabanlı görünüm benzerliği ile yeniden yakalama
+- CNN tabanlı görünüm benzerliği ("bu aynı hedef mi?") ile yeniden yakalama ve doğrulama
+- Güven modellerinin takipte neden fayda sağlamadığının incelenmesi
+- Sabit test bölmesinde nihai ölçüm
 - Videoda hedef seçilebilen etkileşimli demo
 
 ## Kurulum
