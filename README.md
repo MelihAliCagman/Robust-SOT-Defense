@@ -27,11 +27,11 @@ Kare ──► [Donuk ViT takipçi] ──► kutu + güven skoru
 - **Takipçi:** OpenCV ViT takipçisi, hazır ağırlıklarla (bu projede eğitilmez).
 - **Öğrenilmiş kapı:** Son 8 karenin skor, skor farkı, kutu sıçraması, alan oranı ve şablon benzerliğini kullanan modeller: ilk sürümde scikit-learn MLP; sonrasında elle geri yayılımlı NumPy ağı ve PyTorch ile doğrusal sınıflandırıcı, MLP, RNN, LSTM, GRU, Transformer encoder.
 - **Yeniden yakalama:** Şablon eşleştirme (NCC), ardından takipçi skoruyla doğrulama.
-- **Kimlik kontrolü (isteğe bağlı, geliştiriliyor):** bulunan adayın, arkada çalışan takipçinin toparlanmasının ve aranan görüntünün güncellenmesinin ilk karedeki hedefe benzeyip benzemediği denetlenir (piksel, renk veya hazır ResNet18).
+- **Kimlik kontrolü (isteğe bağlı):** bulunan adayın, arkada çalışan takipçinin toparlanmasının ve aranan görüntünün güncellenmesinin ilk karedeki hedefe benzeyip benzemediği denetlenir (piksel, renk, hazır ResNet18 veya ince ayarlı Siyam ResNet18).
 - **Seçenekler:** kapanmada takipçi durdurulmayıp arkada çalıştırılabilir; kapanma, art arda birkaç güvenilmeyen kareden sonra ilan edilebilir.
 
 ## Güncel sonuçlar
-Hepsi **ara sonuçtur**. OTB100 sayıları **doğrulama** bölmesindendir; ayarlar aynı veride karşılaştırıldığı için iyimser olabilir. **Test bölmesi henüz kullanılmadı.** Kısaca: ResNet18 kimlik kontrolü eklenen sistem yapay tam kapanmada hazır takipçiyi geçiyor; normal videolarda geride değil, ama oradaki küçük üstünlük kesin değil.
+Hepsi **ara sonuçtur**. OTB100 sayıları **doğrulama** bölmesindendir; ayarlar aynı veride karşılaştırıldığı için iyimser olabilir. **Test bölmesi henüz kullanılmadı.** Kısaca: ince ayarlı ResNet18 kimlik kontrolü ve çok ölçekli arama ile sistem doğrulamada hem normal videolarda hem yapay tam kapanmada hazır takipçiyi geçiyor. Bu seçimler aynı doğrulama verisinde yapıldı.
 
 ### OTB100, doğrulama bölmesi (19 sekans; 1 sekans indirilemedi)
 Success AUC; yapay kapanma sütunları üç farklı engel yerleşiminin ortalamasıdır. Engeller aniden beliren yapay yamalardır ve gerçek kapanmanın yerini tutmaz.
@@ -43,13 +43,18 @@ Success AUC; yapay kapanma sütunları üç farklı engel yerleşiminin ortalama
 | Eşik 0,30, takipçi durdurulmaz | 0,589 | 0,498 | 0,51 |
 | Eşik 0,30, durdurulmaz + ResNet18 kimlik | **0,599** | 0,545 | 0,54 |
 | Aynısı + temiz görüntüyle çok ölçekli arama | 0,586 | 0,551 | 0,53 |
+| Eşik 0,30, durdurulmaz + ince ayarlı (Siyam) kimlik | 0,586 | 0,566 | 0,60 |
+| **Aynısı + çok ölçekli arama** | **0,633** | **0,584** | **0,65** |
 
 - Takipçiyi durduran tasarım yapay kapanmada fayda sağlıyor, normal videolarda zarar veriyor (19 sekansın 8'inde takipçiden kötü).
 - Durdurmayan tasarım normal videolarda zararsıza yakın; oradaki 0,019'luk fark tek sekanstan geliyor (o çıkınca fark yaklaşık 0), takipçiden üstünlük gösterilmiş değil.
 - **ResNet18 kimlik kontrolü** (ImageNet ağırlıkları, bu projede eğitilmedi): kapanmada takipçiye fark +0,070; üç engel yerleşiminde de benzer ve %95 aralığı sıfırın üstünde. Aynı tasarıma katkısı kapanmada yaklaşık +0,05. Normal videolardaki +0,029'luk farkın çoğu tek sekanstan geliyor (o çıkınca +0,011).
+- **İnce ayarlı kimlik + çok ölçekli arama:** takipçiye fark normalde +0,063 (%95 aralık +0,003 ile +0,136), kapanmada +0,109 (+0,059 ile +0,166); 19 sekansın 1'inde takipçiden kötü. Normaldeki farkın büyük bölümü iki sekanstan geliyor (onlar çıkınca +0,017). Ölçeksiz halinin hazır ResNet18'e üstünlüğü yok (normalde -0,012, kapanmada +0,021).
 - Renk histogramıyla kimlik kontrolü bu başarıyı vermedi (0,563 / 0,469).
-- "Aynı nesne mi?" sorusunda doğrulama AUROC: piksel benzerliği 0,861, renk 0,833, ResNet18 0,950 (eşikler eğitim sekanslarında seçildi).
-- Doğrulamada 9 ayar karşılaştırıldı; seçim iyimserliği olabilir.
+- "Aynı nesne mi?" sorusunda doğrulama AUROC: piksel benzerliği 0,861, renk 0,833, hazır ResNet18 0,950, ince ayarlı ResNet18 0,980. Aynı doğru-hedef kabul oranında (%88) yanlış adayları reddetme: hazır %84,0, ince ayarlı %95,5.
+- İnce ayarlı modelin eğitim sekanslarında seçilen eşiği yeni videolara uymadı (doğru hedeflerin yalnızca %36'sını kabul etti); bu yüzden onun eşiği doğrulama sekanslarında seçildi. Eğitimsiz yöntemlerin eşikleri eğitim sekanslarındandır.
+- İnce ayarlı modelin epoch'u, öğrenme oranı ve eşiği doğrulamada seçildiği için doğrulama sayıları onun lehine daha iyimser olabilir.
+- Doğrulamada 11 ayar karşılaştırıldı; seçim iyimserliği olabilir.
 - Eski varsayılan (eşik 0,45, durdurulur) normal videolarda 0,472 idi. Koddaki varsayılan henüz değiştirilmedi.
 
 ### Güven modelleri
@@ -102,7 +107,7 @@ Sonuç eşiğe çok duyarlı: sentetik veride seçilen eşik bu videoya uymuyor.
 - OpenCV takipçisi tepki haritası vermediği için PSR gibi ölçüler kullanılamıyor.
 
 ## Planlananlar
-- Kimlik ağının eşleştirme verisiyle ince ayarı (Siyam ResNet18)
+- Kimlik ağının neye baktığının görselleştirilmesi (Grad-CAM)
 - Güven modellerinin takipte neden fayda sağlamadığının incelenmesi
 - Sabit test bölmesinde nihai ölçüm
 - Videoda hedef seçilebilen etkileşimli demo
@@ -195,7 +200,15 @@ Kimlik kontrolü için önce eşikler belirlenir (ResNet18 ağırlıkları ilk �
 python scripts/calibrate_identity.py
 python scripts/run_benchmark.py --split val --methods takipci "esik:0.3,surdur" "esik:0.3,surdur,kimlik=resnet,olcek"
 ```
-`,kimlik=<ncc|renk|resnet>` kimlik kontrolünü, `,olcek` ise temiz ilk görüntüyle ve farklı boyutlarda aramayı açar.
+Kimlik ağını OTB eğitim sekanslarıyla ince ayarlamak (Siyam, üçlü kayıp; yalnızca son ResNet bloğu) ve eşiğini eklemek:
+```
+python scripts/train_siamese.py
+python scripts/calibrate_identity.py
+python scripts/run_benchmark.py --split val --methods takipci "esik:0.3,surdur,kimlik=siam,olcek"
+```
+Eğitilen ağırlıklar `models/` altına yazılır ve depoda tutulmaz. `configs/identity_thresholds.json` içindeki `siam` eşiği belirli bir eğitim koşusuna aittir; yeniden eğitince `calibrate_identity.py` tekrar çalıştırılmalıdır.
+
+`,kimlik=<ncc|renk|resnet|siam>` kimlik kontrolünü, `,olcek` ise temiz ilk görüntüyle ve farklı boyutlarda aramayı açar.
 
 Kendi videonuzda hedefi fareyle etiketleyip ölçmek için:
 ```

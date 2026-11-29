@@ -4,7 +4,10 @@ Her sekansta referans ilk karedeki gerçek kutudur. Sekans boyunca eşit aralık
     pozitif   gerçek hedef kutusu (aynı nesne)
     negatif   aynı karede, aynı boyutta, hedefle örtüşmeyen rastgele yakın bir kutu (arka plan ya da başka nesne)
 
-Eşik EĞİTİM sekanslarında seçilir: pozitiflerin en fazla REJECT_POSITIVES kadarını reddeden değer.
+Eğitimsiz yöntemlerin eşiği EĞİTİM sekanslarında seçilir: pozitiflerin en fazla REJECT_POSITIVES
+kadarını reddeden değer. Eğitim sekanslarıyla ince ayarlanan "siam" için bu yanlış olur (gördüğü
+videolarda benzerlikler şişer, eşik yeni videolara uymaz). Onun eşiği görmediği DOĞRULAMA
+sekanslarında, doğru hedefleri ön eğitimli "resnet" ile aynı oranda kabul edecek biçimde seçilir.
 Ayırt etme gücü (AUROC) ve eşiğin davranışı DOĞRULAMA sekanslarında raporlanır. Test kullanılmaz.
 Doğal kapanmalı karelerde "gerçek kutu" engeli de içerebilir; sayılar bu gürültüyü taşır.
 
@@ -20,7 +23,7 @@ import numpy as np
 from sklearn.metrics import roc_auc_score
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from core.identity import METHODS, build_identity
+from core.identity import METHODS, SIAMESE_WEIGHTS, build_identity
 from evaluation.experiment import Experiment
 from evaluation.plots import plot_roc
 from utils.bbox_tools import iou
@@ -77,15 +80,20 @@ def main():
     parser.add_argument("--run_name", default="kimlik_kalibrasyonu")
     parser.add_argument("--log_dir")
     args = parser.parse_args()
-    models = [build_identity(name) for name in METHODS]
+    names = list(METHODS) + (["siam"] if SIAMESE_WEIGHTS.is_file() else [])  # eğitilmişse R2 de ölçülür
+    models = [build_identity(name) for name in names]
     params = {"frames_per_sequence": FRAMES_PER_SEQUENCE, "reject_positives": REJECT_POSITIVES,
-              "negative_offset": NEGATIVE_OFFSET, "methods": list(METHODS)}
+              "negative_offset": NEGATIVE_OFFSET, "methods": names}
     with Experiment(args.run_name, params, args.log_dir) as run:
         train_y, train_s, _ = collect("train", models, 0)
         val_y, val_s, val_names = collect("val", models, 1)
         rows, thresholds = [], {}
-        for name in METHODS:
-            threshold = float(np.quantile(train_s[name][train_y == 1], REJECT_POSITIVES))
+        for name in names:
+            if name == "siam":  # "resnet" bu döngüde daha önce işlendi
+                accepted = (val_s["resnet"][val_y == 1] >= thresholds["resnet"]).mean()
+                threshold = float(np.quantile(val_s[name][val_y == 1], 1 - accepted))
+            else:
+                threshold = float(np.quantile(train_s[name][train_y == 1], REJECT_POSITIVES))
             thresholds[name] = threshold
             per_sequence = [roc_auc_score(val_y[val_names == s], val_s[name][val_names == s])
                             for s in np.unique(val_names) if len(set(val_y[val_names == s])) == 2]
