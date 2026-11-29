@@ -16,6 +16,11 @@ class Config:
     search_base: float = 1.5           # arama penceresi = search_base * boyut + 2 * search_k * sigma + sabit pay
     search_k: float = 3.0
     max_occluded_frames: int = 300     # bu kadar kareden sonra aramaktan vazgeçilir
+    search_scales: tuple = (1.0,)      # aranan görüntünün denenecek boyut katsayıları
+    search_first_template: bool = False  # True: güncel görüntünün yanında ilk karedeki temiz hedef de aranır
+
+    # kimlik kontrolü (yalnızca run_pipeline'a identity verilirse kullanılır)
+    identity_thr: float = 0.0          # bundan az benzeyen aday ve toparlanma reddedilir; yönteme özgüdür
 
     # Kalman filtresi
     kalman_q_pos: float = 1.0          # süreç gürültüsü (konum)

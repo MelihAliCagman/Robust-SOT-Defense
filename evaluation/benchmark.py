@@ -23,12 +23,14 @@ from core.pipeline import run_baseline, run_pipeline
 from evaluation.metrics import per_frame, precision_at, recovery_rate, success_auc
 
 REFERENCE = "takipci"               # karşılaştırma tabanı: takipçi tek başına
+SEARCH_SCALES = (0.8, 1.0, 1.25)    # ",olcek" seçeneğinde denenen boyutlar
 WORSE_MARGIN = 0.01                 # bundan küçük AUC farkı "aynı" sayılır
 CORRECT_IOU = 0.5                   # güven skoru sınanırken "takipçi doğru" sayılan örtüşme
 OVERLAP_THRESHOLDS = np.linspace(0, 1, 21)
 PIXEL_THRESHOLDS = np.arange(0, 51)
 METHOD_HELP = ("takipci | esik:<skor> | aramasiz:<skor> | ogrenilmis | ag:<model>[@<eşik>]; "
-               "sistem yöntemlerine ek seçenek: ,surdur (takipçi durdurulmaz) ve ,onay=<kare>")
+               "sistem yöntemlerine ek seçenek: ,surdur (takipçi durdurulmaz), ,onay=<kare>, "
+               ",kimlik=<ncc|renk|resnet> ve ,olcek (temiz ilk görüntüyle ve farklı boyutlarda arama)")
 
 
 @dataclass(frozen=True)
@@ -37,25 +39,33 @@ class Method:
     run: Callable  # (kareler, ilk_kutu, takipçi) -> kare başına sonuç listesi
 
 
-def _parse_options(spec, options):
+def _parse_options(spec, options, identities):
     """["surdur", "onay=3"] -> Config alanları.
 
     Seçenek verilmeyen alanlar Config varsayılanından değil buradan gelir: varsayılanlar değişse de
     bir yöntem tanımının anlamı (ve kayıtlı koşuların tekrarı) değişmez.
     """
-    fields = {"keep_tracking": False, "confirm_frames": 1}
+    fields = {"keep_tracking": False, "confirm_frames": 1, "search_scales": (1.0,),
+              "search_first_template": False}
+    identity = None
     for option in options:
         key, _, value = option.partition("=")
         if option == "surdur":
             fields["keep_tracking"] = True
         elif key == "onay" and value.isdigit() and int(value) >= 1:
             fields["confirm_frames"] = int(value)
+        elif option == "olcek":
+            fields.update(search_scales=SEARCH_SCALES, search_first_template=True)
+        elif key == "kimlik":
+            if not identities or value not in identities:
+                raise ValueError(f"{spec!r} için {value!r} kimlik yöntemi ve eşiği gerekir (--identity_thresholds)")
+            identity, fields["identity_thr"] = identities[value]
         else:
             raise ValueError(f"Bilinmeyen yöntem seçeneği: {option!r} ({spec!r})")
-    return fields
+    return fields, identity
 
 
-def parse_method(spec, net=None, net_thr=None, gates=None):
+def parse_method(spec, net=None, net_thr=None, gates=None, identities=None):
     """Yöntem tanımından Method üretir.
 
     takipci          takipçi tek başına
@@ -66,17 +76,18 @@ def parse_method(spec, net=None, net_thr=None, gates=None):
     ag:lstm@0.7      aynı model, verilen eşikle
     Sistem yöntemlerine virgülle seçenek eklenir: "esik:0.3,surdur,onay=3"
     surdur yoksa kapanmada takipçi durdurulur; onay yoksa ilk güvenilmeyen karede kapanma ilan edilir.
+    identities: {ad: (kimlik modeli, eşik)}; "esik:0.3,surdur,kimlik=resnet"
     """
     if spec == REFERENCE:
         return Method(spec, run_baseline)
     base, *options = spec.split(",")
-    fields = _parse_options(spec, options)
+    fields, identity = _parse_options(spec, options, identities)
     if base == "ogrenilmis":
         if net is None or net_thr is None:
             raise ValueError("ogrenilmis yöntemi için eğitilmiş ağ ve eşiği gerekir")
         learned_cfg = Config(**fields)
         return Method(spec, lambda frames, box, tracker: run_pipeline(
-            frames, box, tracker, learned_cfg, gate=LearnedGate(net, net_thr)))
+            frames, box, tracker, learned_cfg, gate=LearnedGate(net, net_thr), identity=identity))
     kind, _, value = base.partition(":")
     if kind == "ag" and value:
         name, _, override = value.partition("@")
@@ -86,11 +97,11 @@ def parse_method(spec, net=None, net_thr=None, gates=None):
         threshold = float(override) if override else threshold
         gate_cfg = Config(**fields)
         return Method(spec, lambda frames, box, tracker: run_pipeline(
-            frames, box, tracker, gate_cfg, gate=LearnedGate(model, threshold)))
+            frames, box, tracker, gate_cfg, gate=LearnedGate(model, threshold), identity=identity))
     if kind in ("esik", "aramasiz") and value:
         cfg = Config(score_thr=float(value), **fields)
         return Method(spec, lambda frames, box, tracker: run_pipeline(
-            frames, box, tracker, cfg, redetect=kind == "esik"))
+            frames, box, tracker, cfg, redetect=kind == "esik", identity=identity))
     raise ValueError(f"Bilinmeyen yöntem: {spec!r} (beklenen: {METHOD_HELP})")
 
 

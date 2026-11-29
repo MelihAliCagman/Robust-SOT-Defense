@@ -8,6 +8,9 @@ OCCLUDED: kutu Kalman tahminidir; büyüyen pencerede hedef aranır. Aday bulunu
           cfg.keep_tracking kapalıysa takipçi bu sırada durur. Açıksa arkada çalışmaya devam eder ve
           kapı yeniden güvenirse ona dönülür; adaylar ikinci bir takipçiyle sınanır.
 
+Kimlik kontrolü (identity verilirse, bkz. core/identity.py): bulunan aday, arkada çalışan takipçinin
+toparlanması ve aranan görüntünün güncellenmesi, ilk karedeki hedefe yeterince benzemiyorsa reddedilir.
+
 Her kare için sonuç sözlüğü: box [x, y, w, h], state, score, ncc.
 Kapanma kararı varsayılan olarak skor eşiğidir; öğrenilmiş güven ağı gate parametresiyle verilir.
 """
@@ -58,38 +61,67 @@ def run_baseline(frames, init_box, tracker):
     return results
 
 
-def _try_reacquire(frame, tracker, kalman, templ, predicted_box, cfg):
-    """Tahminin çevresinde hedefi arar; takipçiyi adayda başlatıp doğrular.
+def _candidates(frame, templates, center_xy, win_w, win_h, cfg):
+    """Her şablon ve boyut için en iyi eşleşme: [(ncc, kutu), ...] (aranamayanlar atlanır)."""
+    found = []
+    for templ in templates:
+        for scale in cfg.search_scales:
+            scaled = templ
+            if scale != 1.0:
+                size = (max(1, int(round(templ.shape[1] * scale))), max(1, int(round(templ.shape[0] * scale))))
+                scaled = cv2.resize(templ, size)
+            ncc, box = _match(frame, scaled, center_xy, win_w, win_h)
+            if box is not None:
+                found.append((ncc, box))
+    return found
 
-    Döner: (aday_kutu veya None, takipçi skoru, ncc). None ise doğrulama başarısızdır.
+
+def _try_reacquire(frame, tracker, kalman, templates, predicted_box, cfg, identity=None):
+    """Tahminin çevresinde hedefi arar; takipçiyi seçilen adayda başlatıp doğrular.
+
+    Şablon benzerliği eşiği geçen adaylar arasından, kimlik kontrolü varsa ona en çok benzeyen (ve
+    kimlik eşiğini geçen), yoksa şablon benzerliği en yüksek olan denenir.
+    Döner: (aday_kutu veya None, takipçi skoru, en yüksek ncc). None ise doğrulama başarısızdır.
     """
     sigma = kalman.pos_sigma()
     win_w = cfg.search_base * kalman.w + cfg.search_k * sigma * 2 + SEARCH_MARGIN
     win_h = cfg.search_base * kalman.h + cfg.search_k * sigma * 2 + SEARCH_MARGIN
-    ncc, candidate = _match(frame, templ, center(predicted_box), win_w, win_h)
-    if candidate is None or ncc < cfg.redetect_thr:
-        return None, 0.0, ncc
+    found = _candidates(frame, templates, center(predicted_box), win_w, win_h, cfg)
+    best_ncc = max((ncc for ncc, _ in found), default=-1.0)
+    passed = [(ncc, box) for ncc, box in found if ncc >= cfg.redetect_thr]
+    if identity is not None:
+        ranked = [(identity.similarity(frame, box), box) for _, box in passed]
+        passed = [(similarity, box) for similarity, box in ranked if similarity >= cfg.identity_thr]
+    if not passed:
+        return None, 0.0, best_ncc
+    candidate = max(passed, key=lambda item: item[0])[1]
     tracker.init(frame, candidate)           # takipçiyi adayda yeniden başlat
-    ok, _, score = tracker.update(frame)     # hemen doğrula
+    ok, _, score = tracker.update(frame)     # hemen doğrula (aynı karede: tek başına zayıf bir denetim)
     if ok and score >= cfg.redetect_score_thr:
-        return candidate, score, ncc
-    return None, 0.0, ncc
+        return candidate, score, best_ncc
+    return None, 0.0, best_ncc
 
 
-def run_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None):
+def run_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None, identity=None):
     """Güvenlik katmanlı takip (A1: redetect=False, A3: redetect=True).
 
     tracker: init ve update; cfg.keep_tracking açıksa ayrıca spawn() gerekir.
 
     gate(score, ncc, box, prev_box) -> True ise "güvenilir".
     gate verilmezse karar score >= cfg.score_thr ile alınır.
+    identity: kimlik kontrolü (set_reference, similarity); eşiği cfg.identity_thr.
     """
     if cfg.confirm_frames < 1:
         raise ValueError("confirm_frames en az 1 olmalı")
     tracker.init(frames[0], init_box)
     kalman = Kalman2D(init_box, cfg.kalman_q_pos, cfg.kalman_q_vel, cfg.kalman_r, cfg.vel_decay)
     templ = _crop(frames[0], init_box)  # yeniden yakalamada aranan görüntü (güncellenir)
-    first_templ = templ.copy()          # güven özelliği için sabit ilk görüntü
+    first_templ = templ.copy()          # güven özelliği ve (istenirse) arama için sabit ilk görüntü
+    if identity is not None:
+        identity.set_reference(frames[0], init_box)
+
+    def same_target(frame, box):
+        return identity is None or identity.similarity(frame, box) >= cfg.identity_thr
     if gate is not None and hasattr(gate, "reset"):
         gate.reset()
 
@@ -109,7 +141,8 @@ def run_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None):
         kalman.predict()
         kalman.update(box)
         last_good, low_count = box, 0
-        if score >= cfg.template_update_thr:  # şablon yalnızca çok güvenilen karede güncellenir
+        # şablon yalnızca çok güvenilen (ve kimliği uyan) karede güncellenir
+        if score >= cfg.template_update_thr and same_target(frame, box):
             crop = _crop(frame, box)
             if crop.size:
                 templ = crop
@@ -134,7 +167,7 @@ def run_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None):
         shadow_score = 0.0
         if cfg.keep_tracking:  # takipçi arkada çalışır; kendi toparlanırsa ona dönülür
             ok, box, shadow_score = tracker.update(frame)
-            if is_trusted(frame, ok, box, shadow_score):
+            if is_trusted(frame, ok, box, shadow_score) and same_target(frame, box):
                 state = TRACKING
                 accept(frame, box, shadow_score)
                 continue
@@ -149,7 +182,8 @@ def run_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None):
         if redetect:
             # keep_tracking açıkken asıl takipçinin durumu bozulmasın diye aday ayrı takipçiyle sınanır
             verifier = tracker.spawn() if cfg.keep_tracking else tracker
-            candidate, score, ncc = _try_reacquire(frame, verifier, kalman, templ, predicted_box, cfg)
+            templates = [templ, first_templ] if cfg.search_first_template else [templ]
+            candidate, score, ncc = _try_reacquire(frame, verifier, kalman, templates, predicted_box, cfg, identity)
 
         if candidate is None:
             results.append(_result(predicted_box, OCCLUDED, shadow_score, ncc))

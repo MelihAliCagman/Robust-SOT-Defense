@@ -18,6 +18,7 @@ Kayıtlar: per_sequence.csv, summary.csv, metrics.json, success.png, precision.p
 kapanma planları occlusions.csv dosyasına yazılır.
 """
 import argparse
+import json
 import sys
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -29,12 +30,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from configs.tracker_config import Config
 from core.backbone import OpenCVTracker
 from core.confidence_net import ConfidenceNet
+from core.identity import build_identity
 from core.model_io import load_gates
 from evaluation import benchmark
 from evaluation.experiment import Experiment
 from evaluation.plots import plot_curves, plot_roc
 from utils.otb_dataset import DEFAULT_ROOT, list_sequences, load_sequence, load_split
 from utils.otb_occlusion import make_clip
+
+
+IDENTITY_THRESHOLDS = Path(__file__).resolve().parents[1] / "configs" / "identity_thresholds.json"
 
 
 def parse_args(argv=None):
@@ -46,6 +51,8 @@ def parse_args(argv=None):
     parser.add_argument("--model", default="vit.onnx", help="takipçi modeli")
     parser.add_argument("--net", help="ogrenilmis yöntemi için confidence_net.pkl")
     parser.add_argument("--gates", help="ag:<model> yöntemleri için train_confidence.py'nin gates.json dosyası")
+    parser.add_argument("--identity_thresholds", default=IDENTITY_THRESHOLDS,
+                        help="kimlik= seçeneği için calibrate_identity.py'nin eşik dosyası")
     parser.add_argument("--thresholds", default="gate_thresholds.npz", help="ağın doğrulamada seçilen eşiği")
     parser.add_argument("--occlusion_only", action="store_true", help="yalnızca kapanma etiketli sekanslar")
     parser.add_argument("--max_frames", type=int, help="sekans başına en fazla kare (yalnızca deneme için)")
@@ -85,6 +92,15 @@ def uses_net(specs):
     return any(spec.split(",")[0] == "ogrenilmis" for spec in specs)
 
 
+def load_identities(specs, threshold_file):
+    """Yöntemlerde geçen kimlik modellerini bir kez yükler: {ad: (model, eşik)}."""
+    names = {option.partition("=")[2] for spec in specs for option in spec.split(",") if option.startswith("kimlik=")}
+    if not names:
+        return None
+    thresholds = json.loads(Path(threshold_file).read_text(encoding="utf-8"))
+    return {name: (build_identity(name), float(thresholds[name])) for name in names}
+
+
 def build_methods(args):
     net, net_thr = None, None
     if uses_net(args.methods):
@@ -94,8 +110,10 @@ def build_methods(args):
         net_thr = float(np.load(args.thresholds)["thr_p"])
     try:
         gates = load_gates(args.gates) if args.gates else None
-        methods = [benchmark.parse_method(spec, net, net_thr, gates) for spec in dict.fromkeys(args.methods)]
-    except (ValueError, OSError) as error:
+        identities = load_identities(args.methods, args.identity_thresholds)
+        methods = [benchmark.parse_method(spec, net, net_thr, gates, identities)
+                   for spec in dict.fromkeys(args.methods)]
+    except (ValueError, OSError, KeyError) as error:
         raise SystemExit(str(error))
     return methods, net_thr
 
@@ -133,6 +151,8 @@ def main(argv=None):
               "tracker_config_defaults": asdict(Config()), "threshold_net": net_thr}
     with Experiment(args.run_name, params, args.log_dir) as run:
         run.add_input("tracker_model", args.model)
+        if any("kimlik=" in spec for spec in args.methods):
+            run.add_input("identity_thresholds", args.identity_thresholds)
         if args.gates:
             run.add_input("gates", args.gates)
         if uses_net(args.methods):

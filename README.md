@@ -27,10 +27,11 @@ Kare ──► [Donuk ViT takipçi] ──► kutu + güven skoru
 - **Takipçi:** OpenCV ViT takipçisi, hazır ağırlıklarla (bu projede eğitilmez).
 - **Öğrenilmiş kapı:** Son 8 karenin skor, skor farkı, kutu sıçraması, alan oranı ve şablon benzerliğini kullanan modeller: ilk sürümde scikit-learn MLP; sonrasında elle geri yayılımlı NumPy ağı ve PyTorch ile doğrusal sınıflandırıcı, MLP, RNN, LSTM, GRU, Transformer encoder.
 - **Yeniden yakalama:** Şablon eşleştirme (NCC), ardından takipçi skoruyla doğrulama.
+- **Kimlik kontrolü (isteğe bağlı, geliştiriliyor):** bulunan adayın, arkada çalışan takipçinin toparlanmasının ve aranan görüntünün güncellenmesinin ilk karedeki hedefe benzeyip benzemediği denetlenir (piksel, renk veya hazır ResNet18).
 - **Seçenekler:** kapanmada takipçi durdurulmayıp arkada çalıştırılabilir; kapanma, art arda birkaç güvenilmeyen kareden sonra ilan edilebilir.
 
 ## Güncel sonuçlar
-Hepsi **ara sonuçtur**. OTB100 sayıları **doğrulama** bölmesindendir; ayarlar aynı veride karşılaştırıldığı için iyimser olabilir. **Test bölmesi henüz kullanılmadı.** Kısaca: şu an hem normal videolarda hem tam kapanmada hazır takipçiden iyi olan bir ayar yok.
+Hepsi **ara sonuçtur**. OTB100 sayıları **doğrulama** bölmesindendir; ayarlar aynı veride karşılaştırıldığı için iyimser olabilir. **Test bölmesi henüz kullanılmadı.** Kısaca: ResNet18 kimlik kontrolü eklenen sistem yapay tam kapanmada hazır takipçiyi geçiyor; normal videolarda geride değil, ama oradaki küçük üstünlük kesin değil.
 
 ### OTB100, doğrulama bölmesi (19 sekans; 1 sekans indirilemedi)
 Success AUC; yapay kapanma sütunları üç farklı engel yerleşiminin ortalamasıdır. Engeller aniden beliren yapay yamalardır ve gerçek kapanmanın yerini tutmaz.
@@ -39,10 +40,16 @@ Success AUC; yapay kapanma sütunları üç farklı engel yerleşiminin ortalama
 |---|---|---|---|
 | Takipçi tek başına | 0,570 | 0,475 | 0,42 |
 | Eşik 0,30, takipçi durdurulur | 0,501 | **0,565** | **0,63** |
-| Eşik 0,30, takipçi durdurulmaz | **0,589** | 0,498 | 0,51 |
+| Eşik 0,30, takipçi durdurulmaz | 0,589 | 0,498 | 0,51 |
+| Eşik 0,30, durdurulmaz + ResNet18 kimlik | **0,599** | 0,545 | 0,54 |
+| Aynısı + temiz görüntüyle çok ölçekli arama | 0,586 | 0,551 | 0,53 |
 
 - Takipçiyi durduran tasarım yapay kapanmada fayda sağlıyor, normal videolarda zarar veriyor (19 sekansın 8'inde takipçiden kötü).
 - Durdurmayan tasarım normal videolarda zararsıza yakın; oradaki 0,019'luk fark tek sekanstan geliyor (o çıkınca fark yaklaşık 0), takipçiden üstünlük gösterilmiş değil.
+- **ResNet18 kimlik kontrolü** (ImageNet ağırlıkları, bu projede eğitilmedi): kapanmada takipçiye fark +0,070; üç engel yerleşiminde de benzer ve %95 aralığı sıfırın üstünde. Aynı tasarıma katkısı kapanmada yaklaşık +0,05. Normal videolardaki +0,029'luk farkın çoğu tek sekanstan geliyor (o çıkınca +0,011).
+- Renk histogramıyla kimlik kontrolü bu başarıyı vermedi (0,563 / 0,469).
+- "Aynı nesne mi?" sorusunda doğrulama AUROC: piksel benzerliği 0,861, renk 0,833, ResNet18 0,950 (eşikler eğitim sekanslarında seçildi).
+- Doğrulamada 9 ayar karşılaştırıldı; seçim iyimserliği olabilir.
 - Eski varsayılan (eşik 0,45, durdurulur) normal videolarda 0,472 idi. Koddaki varsayılan henüz değiştirilmedi.
 
 ### Güven modelleri
@@ -89,13 +96,13 @@ Sonuç eşiğe çok duyarlı: sentetik veride seçilen eşik bu videoya uymuyor.
 
 ## Sınırlılıklar
 - Kapanma sırasında tahmin kutusu hedefin gerisinde kalabilir.
-- Yeniden yakalama piksel benzerliğine dayanır; görünüm değişirse veya benzer nesneler varsa zorlanabilir.
-- Güven modelleri yalnızca 5 sayısal özellik görüyor; görüntünün kendisine bakmıyor.
+- Aday konumlar piksel benzerliğiyle üretilir. Kimlik kontrolü görünümü aynı olan iki nesneyi (ör. aynı model iki araç) ayıramaz.
+- Güven modelleri yalnızca 5 sayısal özellik görüyor; görüntünün kendisine bakmıyor. ResNet18 yalnızca kimlik kontrolünde kullanılıyor.
 - OTB'nin kapanma etiketi sekans düzeyindedir; hangi karelerin kapalı olduğunu söylemez.
 - OpenCV takipçisi tepki haritası vermediği için PSR gibi ölçüler kullanılamıyor.
 
 ## Planlananlar
-- CNN tabanlı görünüm benzerliği ("bu aynı hedef mi?") ile yeniden yakalama ve doğrulama
+- Kimlik ağının eşleştirme verisiyle ince ayarı (Siyam ResNet18)
 - Güven modellerinin takipte neden fayda sağlamadığının incelenmesi
 - Sabit test bölmesinde nihai ölçüm
 - Videoda hedef seçilebilen etkileşimli demo
@@ -183,6 +190,19 @@ python scripts/run_benchmark.py --split val --methods takipci esik:0.45 "esik:0.
 `--synthetic_occlusion`: her sekanstan alınan bir kesite, hangi karelerde olduğu bilinen yapay bir engel eklenir ([utils/otb_occlusion.py](utils/otb_occlusion.py)); geri bulma oranı ve kapanma sonrası AUC de ölçülür. Engeller gerçek kapanmanın yerini tutmaz.
 
 `,surdur`: kapanmada takipçi durdurulmaz, kendi toparlanırsa ona dönülür. `,onay=N`: kapanma ancak art arda N güvenilmeyen kareden sonra ilan edilir. İkisi de verilmezse takipçi ilk güvenilmeyen karede durdurulur.
+Kimlik kontrolü için önce eşikler belirlenir (ResNet18 ağırlıkları ilk çalıştırmada indirilir; `requirements-gpu.txt`):
+```
+python scripts/calibrate_identity.py
+python scripts/run_benchmark.py --split val --methods takipci "esik:0.3,surdur" "esik:0.3,surdur,kimlik=resnet,olcek"
+```
+`,kimlik=<ncc|renk|resnet>` kimlik kontrolünü, `,olcek` ise temiz ilk görüntüyle ve farklı boyutlarda aramayı açar.
+
+Kendi videonuzda hedefi fareyle etiketleyip ölçmek için:
+```
+python scripts/label_video.py video.mp4
+python scripts/eval_labeled.py video.mp4 --save_video
+```
+
 Her yöntem için Success AUC, Precision@20, FPS, kapanma etiketli sekansların ayrı ortalaması ve takipçi tek başınadan kötü/iyi olunan sekans sayısı raporlanır. Başarı, hassasiyet ve takipçi skorunun ROC grafiği ile bütün tahmin kutuları `experiments/` altına kaydedilir. Test bölmesi yalnızca nihai ölçüm içindir: test sekansı içeren her koşu `--final` ister. OTB hangi karelerin kapalı olduğunu belirtmediği için burada Recovery ölçülmez.
 
 ### Güven modeli eğitimi (PyTorch, `requirements-gpu.txt`)
