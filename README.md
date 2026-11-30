@@ -41,6 +41,8 @@ Success AUC; yapay kapanma sütunları üç farklı engel yerleşiminin ortalama
 | Takipçi tek başına | 0,570 | 0,475 | 0,42 |
 | Eşik 0,30, takipçi durdurulur | 0,501 | **0,565** | **0,63** |
 | Eşik 0,30, takipçi durdurulmaz | 0,589 | 0,498 | 0,51 |
+| Aynısı + yalnızca çok ölçekli arama (kimlik kontrolü yok) | 0,576 | 0,499 | 0,49 |
+| Aynısı + çok ölçekli arama + piksel benzerliğiyle kimlik | 0,604 | 0,519 | 0,55 |
 | Eşik 0,30, durdurulmaz + ResNet18 kimlik | **0,599** | 0,545 | 0,54 |
 | Aynısı + temiz görüntüyle çok ölçekli arama | 0,586 | 0,551 | 0,53 |
 | Eşik 0,30, durdurulmaz + ince ayarlı (Siyam) kimlik | 0,586 | 0,566 | 0,60 |
@@ -51,10 +53,16 @@ Success AUC; yapay kapanma sütunları üç farklı engel yerleşiminin ortalama
 - **ResNet18 kimlik kontrolü** (ImageNet ağırlıkları, bu projede eğitilmedi): kapanmada takipçiye fark +0,070; üç engel yerleşiminde de benzer ve %95 aralığı sıfırın üstünde. Aynı tasarıma katkısı kapanmada yaklaşık +0,05. Normal videolardaki +0,029'luk farkın çoğu tek sekanstan geliyor (o çıkınca +0,011).
 - **İnce ayarlı kimlik + çok ölçekli arama:** takipçiye fark normalde +0,063 (%95 aralık +0,003 ile +0,136), kapanmada +0,109 (+0,059 ile +0,166); 19 sekansın 1'inde takipçiden kötü. Normaldeki farkın büyük bölümü iki sekanstan geliyor (onlar çıkınca +0,017). Ölçeksiz halinin hazır ResNet18'e üstünlüğü yok (normalde -0,012, kapanmada +0,021).
 - Renk histogramıyla kimlik kontrolü bu başarıyı vermedi (0,563 / 0,469).
+- **Kazancın ayrışımı** (ölçüt sonuçlar görülmeden yazıldı; "temiz görüntüyle çok ölçekli arama" tek seçenek olarak ölçüldü, iki parçası ayrılmadı):
+  - Kimlik kontrolü olmadan çok ölçekli arama fayda vermedi: ölçeksiz hale fark normalde -0,013, kapanmada +0,001.
+  - Aynı ölçekli aramada ince ayarlı ağın katkısı (kimliksiz hale göre): kapanmada +0,084 (%95 aralık +0,039 ile +0,131; üç yerleşimde de benzer), normalde +0,056 (+0,002 ile +0,127). Normaldeki farkın çoğu üç sekanstan geliyor (en büyük ikisi çıkınca +0,013).
+  - Hazır ResNet18'in aynı karşılaştırmadaki katkısı: kapanmada +0,052 (+0,015 ile +0,093), normalde +0,010 (kesin değil).
+  - Basit piksel benzerliğine göre hazır ResNet18 üstünlük göstermedi (normalde -0,018, tek sekanstaki büyük kayıp; kapanmada +0,033, aralık sıfırı içeriyor). İnce ayarlı ağ ölçütü sağladı: kapanmada +0,065 (+0,022 ile +0,115), normalde +0,029 (kesin değil).
+  - İnce ayarlı modelin epoch'u, öğrenme oranı ve eşiği doğrulamada seçildiği için bu karşılaştırmalar onun lehine iyimser olabilir.
 - "Aynı nesne mi?" sorusunda doğrulama AUROC: piksel benzerliği 0,861, renk 0,833, hazır ResNet18 0,950, ince ayarlı ResNet18 0,980. Aynı doğru-hedef kabul oranında (%88) yanlış adayları reddetme: hazır %84,0, ince ayarlı %95,5.
 - İnce ayarlı modelin eğitim sekanslarında seçilen eşiği yeni videolara uymadı (doğru hedeflerin yalnızca %36'sını kabul etti); bu yüzden onun eşiği doğrulama sekanslarında seçildi. Eğitimsiz yöntemlerin eşikleri eğitim sekanslarındandır.
 - İnce ayarlı modelin epoch'u, öğrenme oranı ve eşiği doğrulamada seçildiği için doğrulama sayıları onun lehine daha iyimser olabilir.
-- Doğrulamada 11 ayar karşılaştırıldı; seçim iyimserliği olabilir.
+- Doğrulamada 13 ayar karşılaştırıldı; seçim iyimserliği olabilir.
 - Koddaki varsayılan artık tablonun son satırıdır. Eski varsayılan (eşik 0,45, durdurulur) normal videolarda 0,472 idi. Benzer görünümlü iki aracın olduğu bir geliştirme videosunda (elle etiketli) sistem hazır takipçiden kötü kaldı (AUC 0,47; takipçi 0,62): hedefi köprüden sonra daha erken yakaladı, ama bir süre sonra kutu iki aracı birden kapsayacak şekilde büyüdü. Bu, çok ölçekli arama olmadan da yaşandı (0,48).
 
 ### Güven modelleri
