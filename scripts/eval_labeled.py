@@ -5,7 +5,11 @@ Kullanım:
     python scripts/eval_labeled.py VIDEO --methods takipci "esik:0.3,surdur,kimlik=resnet,olcek" --save_video
 
 Takipçi, ilk etiketli kutunun karesinden ve o kutuyla başlatılır. AUC ve P@20 yalnızca "kutu" durumundaki
-karelerde hesaplanır. "geri bulma" ve "sonrası AUC" için videoda "gizli" işaretlenmiş kareler gerekir.
+karelerde hesaplanır. Aşağıdaki üç ölçü için videoda "gizli" işaretlenmiş kareler gerekir:
+  dönüş gecikmesi  hedef yeniden göründükten kaç kare sonra kutu 5 kare art arda IoU > 0,5 olmaya başlıyor
+  geri bulma       göründükten sonraki 10 kare içinde IoU > 0,5 olan kare var mı (hedef yavaş çıkarsa
+                   bu süre yetmeyebilir)
+  sonrası AUC      son gizli kareden sonraki karelerin AUC'si
 """
 import argparse
 import sys
@@ -68,8 +72,12 @@ def main(argv=None):
         run.log_table("results", rows)
         print(f"{video.name}: başlangıç karesi {start + 1}, kutulu {params['labeled']}, gizli {params['hidden']}")
         for row in rows:
-            extra = (f" | geri bulma {row['recovery']:.2f}  sonrası AUC {row['after_success_auc']:.3f}"
-                     if "recovery" in row else "")
+            extra = ""
+            if "recovery" in row:
+                settled = ("dönemedi" if row["reacquired"] == 0 else
+                           f"{row['reacquire_delay']:.0f} kare" + ("" if row["reacquired"] == 1 else f" ({row['reacquired']:.0%})"))
+                extra = (f" | dönüş gecikmesi {settled}  geri bulma {row['recovery']:.2f}  "
+                         f"sonrası AUC {row['after_success_auc']:.3f}")
             print(f"  {row['method']:42s} AUC {row['success_auc']:.3f}  P@20 {row['precision20']:.3f}{extra}")
         if args.save_video:
             if "takipci" not in outputs:

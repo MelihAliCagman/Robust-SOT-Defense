@@ -12,6 +12,7 @@ Kimlik kontrolü (identity verilirse, bkz. core/identity.py): bulunan aday, arka
 toparlanması ve aranan görüntünün güncellenmesi, ilk karedeki hedefe yeterince benzemiyorsa reddedilir.
 
 Her kare için sonuç sözlüğü: box [x, y, w, h], state, score, ncc.
+iterate_pipeline sonuçları kare kare verir (canlı gösterim için); run_pipeline hepsini liste yapar.
 Kapanma kararı varsayılan olarak skor eşiğidir; öğrenilmiş güven ağı gate parametresiyle verilir.
 """
 import cv2
@@ -76,49 +77,77 @@ def _candidates(frame, templates, center_xy, win_w, win_h, cfg):
     return found
 
 
-def _try_reacquire(frame, tracker, kalman, templates, predicted_box, cfg, identity=None):
+def _try_reacquire(frame, tracker, kalman, templates, predicted_box, cfg, identity=None, trace=None):
     """Tahminin çevresinde hedefi arar; takipçiyi seçilen adayda başlatıp doğrular.
 
     Şablon benzerliği eşiği geçen adaylar arasından, kimlik kontrolü varsa ona en çok benzeyen (ve
     kimlik eşiğini geçen), yoksa şablon benzerliği en yüksek olan denenir.
     Döner: (aday_kutu veya None, takipçi skoru, en yüksek ncc). None ise doğrulama başarısızdır.
+    trace: verilirse yalnızca gösterim için doldurulur (bkz. iterate_pipeline).
     """
     sigma = kalman.pos_sigma()
     win_w = cfg.search_base * kalman.w + cfg.search_k * sigma * 2 + SEARCH_MARGIN
     win_h = cfg.search_base * kalman.h + cfg.search_k * sigma * 2 + SEARCH_MARGIN
     found = _candidates(frame, templates, center(predicted_box), win_w, win_h, cfg)
+    if trace is not None:
+        cx, cy = center(predicted_box)
+        trace.update(window=[cx - win_w / 2, cy - win_h / 2, win_w, win_h], candidates=[], event="aday_yok")
     best_ncc = max((ncc for ncc, _ in found), default=-1.0)
     passed = [(ncc, box) for ncc, box in found if ncc >= cfg.redetect_thr]
     if identity is not None:
         ranked = [(identity.similarity(frame, box), box) for _, box in passed]
         passed = [(similarity, box) for similarity, box in ranked if similarity >= cfg.identity_thr]
+        if trace is not None:
+            trace["candidates"] = [(box, similarity) for similarity, box in ranked]
+            if ranked and not passed:
+                trace["event"] = "kimlik_reddetti"
+    elif trace is not None:
+        trace["candidates"] = [(box, None) for _, box in passed]
     if not passed:
         return None, 0.0, best_ncc
     candidate = max(passed, key=lambda item: item[0])[1]
     tracker.init(frame, candidate)           # takipçiyi adayda yeniden başlat
     ok, _, score = tracker.update(frame)     # hemen doğrula (aynı karede: tek başına zayıf bir denetim)
-    if ok and score >= cfg.redetect_score_thr:
+    accepted = ok and score >= cfg.redetect_score_thr
+    if trace is not None:
+        trace.update(chosen=candidate, verify_score=score, event="bulundu" if accepted else "takipci_onaylamadi")
+    if accepted:
         return candidate, score, best_ncc
     return None, 0.0, best_ncc
 
 
 def run_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None, identity=None):
-    """Güvenlik katmanlı takip (A1: redetect=False, A3: redetect=True).
+    """iterate_pipeline'ın bütün karelerdeki sonuçları (liste)."""
+    return list(iterate_pipeline(frames, init_box, tracker, cfg, redetect, gate, identity))
+
+
+def iterate_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None, identity=None, trace=None):
+    """Güvenlik katmanlı takip (A1: redetect=False, A3: redetect=True). Her kare için bir sonuç üretir.
+
+    frames: kare dizisi veya üreteci; kareler sırayla ve birer kez okunur.
 
     tracker: init ve update; cfg.keep_tracking açıksa ayrıca spawn() gerekir.
 
     gate(score, ncc, box, prev_box) -> True ise "güvenilir".
     gate verilmezse karar score >= cfg.score_thr ile alınır.
     identity: kimlik kontrolü (set_reference, similarity); eşiği cfg.identity_thr.
+    trace: sözlük verilirse her sonuçtan önce o karenin ara bilgileriyle doldurulur; kararları etkilemez.
+        event: baslangic | takip | supheli | kapandi | takipci_dondu | aday_yok | kimlik_reddetti |
+               takipci_onaylamadi | bulundu | vazgecildi | arama_kapali
+        template: aranan güncel görüntü. Kapanmada ayrıca predicted (Kalman kutusu), shadow (arkadaki
+        takipçinin kutusu), shadow_trusted; arama yapıldıysa window, candidates [(kutu, kimlik
+        benzerliği veya None)], chosen, verify_score.
     """
     if cfg.confirm_frames < 1:
         raise ValueError("confirm_frames en az 1 olmalı")
-    tracker.init(frames[0], init_box)
+    frames = iter(frames)
+    first_frame = next(frames)
+    tracker.init(first_frame, init_box)
     kalman = Kalman2D(init_box, cfg.kalman_q_pos, cfg.kalman_q_vel, cfg.kalman_r, cfg.vel_decay)
-    templ = _crop(frames[0], init_box)  # yeniden yakalamada aranan görüntü (güncellenir)
+    templ = _crop(first_frame, init_box)  # yeniden yakalamada aranan görüntü (güncellenir)
     first_templ = templ.copy()          # güven özelliği ve (istenirse) arama için sabit ilk görüntü
     if identity is not None:
-        identity.set_reference(frames[0], init_box)
+        identity.set_reference(first_frame, init_box)
 
     def same_target(frame, box):
         return identity is None or identity.similarity(frame, box) >= cfg.identity_thr
@@ -126,7 +155,12 @@ def run_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None, ident
         gate.reset()
 
     state, occluded_count, low_count, last_good = TRACKING, 0, 0, list(init_box)
-    results = [_result(list(init_box), TRACKING, 1.0, 1.0)]
+
+    def note(event=None, **values):
+        if trace is not None:
+            if event is not None:
+                trace["event"] = event
+            trace.update(values, template=templ)
 
     def is_trusted(frame, ok, box, score):
         if not ok:
@@ -136,7 +170,7 @@ def run_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None, ident
         return score >= cfg.score_thr
 
     def accept(frame, box, score):
-        """Güvenilen takipçi çıktısı: Kalman ve (skor çok yüksekse) aranan görüntü güncellenir."""
+        """Güvenilen takipçi çıktısı: Kalman ve (skor çok yüksekse) aranan görüntü güncellenir. Döner: sonuç."""
         nonlocal templ, last_good, low_count
         kalman.predict()
         kalman.update(box)
@@ -146,52 +180,68 @@ def run_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None, ident
             crop = _crop(frame, box)
             if crop.size:
                 templ = crop
-        results.append(_result(box, TRACKING, score, 0.0))
+        return _result(box, TRACKING, score, 0.0)
 
-    for frame in frames[1:]:
+    note("baslangic")
+    yield _result(list(init_box), TRACKING, 1.0, 1.0)
+
+    for frame in frames:
+        if trace is not None:
+            trace.clear()
         if state == TRACKING:
             ok, box, score = tracker.update(frame)
             if is_trusted(frame, ok, box, score):
-                accept(frame, box, score)
+                result = accept(frame, box, score)
+                note("takip")
+                yield result
                 continue
             low_count += 1
             if low_count < cfg.confirm_frames:  # alarm henüz kesinleşmedi
                 predicted_box = kalman.predict()
-                results.append(_result(box if ok else predicted_box, TRACKING, score, 0.0))
+                note("supheli", predicted=predicted_box)
+                yield _result(box if ok else predicted_box, TRACKING, score, 0.0)
             else:
                 state, occluded_count = OCCLUDED, 0
-                results.append(_result(kalman.predict(damp=True), OCCLUDED, score, 0.0))
+                predicted_box = kalman.predict(damp=True)
+                note("kapandi", predicted=predicted_box)
+                yield _result(predicted_box, OCCLUDED, score, 0.0)
             continue
 
         # kapanma durumu
         shadow_score = 0.0
         if cfg.keep_tracking:  # takipçi arkada çalışır; kendi toparlanırsa ona dönülür
             ok, box, shadow_score = tracker.update(frame)
-            if is_trusted(frame, ok, box, shadow_score) and same_target(frame, box):
+            trusted = is_trusted(frame, ok, box, shadow_score)
+            note(shadow=box if ok else None, shadow_trusted=trusted)
+            if trusted and same_target(frame, box):
                 state = TRACKING
-                accept(frame, box, shadow_score)
+                result = accept(frame, box, shadow_score)
+                note("takipci_dondu")
+                yield result
                 continue
 
         occluded_count += 1
         if occluded_count > cfg.max_occluded_frames:  # pes et: arama yok, hedef kayıp
-            results.append(_result(list(LOST_BOX), OCCLUDED, shadow_score, -1.0))
+            note("vazgecildi")
+            yield _result(list(LOST_BOX), OCCLUDED, shadow_score, -1.0)
             continue
 
         predicted_box = kalman.predict(damp=True)
         candidate, score, ncc = None, 0.0, -1.0
+        note("arama_kapali", predicted=predicted_box)
         if redetect:
             # keep_tracking açıkken asıl takipçinin durumu bozulmasın diye aday ayrı takipçiyle sınanır
             verifier = tracker.spawn() if cfg.keep_tracking else tracker
             templates = [templ, first_templ] if cfg.search_first_template else [templ]
-            candidate, score, ncc = _try_reacquire(frame, verifier, kalman, templates, predicted_box, cfg, identity)
+            candidate, score, ncc = _try_reacquire(frame, verifier, kalman, templates, predicted_box, cfg, identity,
+                                                   trace)
 
         if candidate is None:
-            results.append(_result(predicted_box, OCCLUDED, shadow_score, ncc))
+            yield _result(predicted_box, OCCLUDED, shadow_score, ncc)
         else:
             tracker = verifier
             kalman.update(candidate)
             last_good, state, low_count = candidate, TRACKING, 0
             if gate is not None and hasattr(gate, "reset"):
                 gate.reset()  # takipçi yeniden başladı: kapı kapanma öncesi geçmişi unutsun
-            results.append(_result(candidate, TRACKING, score, ncc))
-    return results
+            yield _result(candidate, TRACKING, score, ncc)

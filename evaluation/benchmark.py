@@ -20,7 +20,7 @@ import numpy as np
 from configs.tracker_config import Config
 from core.confidence_net import LearnedGate
 from core.pipeline import run_baseline, run_pipeline
-from evaluation.metrics import per_frame, precision_at, recovery_rate, success_auc
+from evaluation.metrics import per_frame, precision_at, reacquire_delay, recovery_rate, success_auc
 
 REFERENCE = "takipci"               # karşılaştırma tabanı: takipçi tek başına
 SEARCH_SCALES = (0.8, 1.0, 1.25)    # ",olcek" seçeneğinde denenen boyutlar
@@ -144,13 +144,17 @@ def occlusion_scores(sequence, boxes, hidden):
 
     recovery: kapanma bitişinden sonra 10 kare içinde IoU > 0,5 görülme oranı.
     after_success_auc: son örtülü kareden sonraki geçerli karelerin AUC'si.
+    reacquired, reacquire_delay: kutunun hedefe oturma oranı ve gecikmesi (kare), bkz. metrics.reacquire_delay.
     Kesitte örtülü kare yoksa ya da sonrası kalmadıysa NaN.
     """
     ious, _ = per_frame(boxes.tolist(), sequence.boxes.tolist())
     covered = np.flatnonzero(hidden)
     after = sequence.valid.copy()
     after[:covered[-1] + 1 if covered.size else len(after)] = False
+    reacquired, delay = reacquire_delay(ious, hidden, sequence.valid)
     return {
+        "reacquired": reacquired,
+        "reacquire_delay": delay,
         "recovery": recovery_rate(ious, hidden),
         "after_success_auc": success_auc(ious[after]) if after.any() else float("nan"),
     }

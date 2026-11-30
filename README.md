@@ -55,7 +55,7 @@ Success AUC; yapay kapanma sütunları üç farklı engel yerleşiminin ortalama
 - İnce ayarlı modelin eğitim sekanslarında seçilen eşiği yeni videolara uymadı (doğru hedeflerin yalnızca %36'sını kabul etti); bu yüzden onun eşiği doğrulama sekanslarında seçildi. Eğitimsiz yöntemlerin eşikleri eğitim sekanslarındandır.
 - İnce ayarlı modelin epoch'u, öğrenme oranı ve eşiği doğrulamada seçildiği için doğrulama sayıları onun lehine daha iyimser olabilir.
 - Doğrulamada 11 ayar karşılaştırıldı; seçim iyimserliği olabilir.
-- Koddaki varsayılan artık tablonun son satırıdır. Eski varsayılan (eşik 0,45, durdurulur) normal videolarda 0,472 idi. Benzer görünümlü iki aracın olduğu geliştirme videomuzda çok ölçekli arama sonucu kötüleştirdi (kutu iki aracı birden kapsadı).
+- Koddaki varsayılan artık tablonun son satırıdır. Eski varsayılan (eşik 0,45, durdurulur) normal videolarda 0,472 idi. Benzer görünümlü iki aracın olduğu bir geliştirme videosunda (elle etiketli) sistem hazır takipçiden kötü kaldı (AUC 0,47; takipçi 0,62): hedefi köprüden sonra daha erken yakaladı, ama bir süre sonra kutu iki aracı birden kapsayacak şekilde büyüdü. Bu, çok ölçekli arama olmadan da yaşandı (0,48).
 
 ### Güven modelleri
 Doğrulama karelerinde "takipçi kutusu doğru mu?" (OTB eğitim sekanslarında eğitildi, 3 tohum, model başına öğrenme oranı araması):
@@ -110,7 +110,6 @@ Sonuç eşiğe çok duyarlı: sentetik veride seçilen eşik bu videoya uymuyor.
 - Kimlik ağının neye baktığının görselleştirilmesi (Grad-CAM)
 - Güven modellerinin takipte neden fayda sağlamadığının incelenmesi
 - Sabit test bölmesinde nihai ölçüm
-- Videoda hedef seçilebilen etkileşimli demo
 
 ## Kurulum
 Python 3.11 veya üstü gerekir (sabitlenen sürümler için); mevcut takip ve eğitim kodu CPU'da çalışır. Denenen ortam: Windows 11, Python 3.13.5, OpenCV 4.10.0, NumPy 2.4.2.
@@ -152,6 +151,9 @@ python scripts/selftest.py vit.onnx
 # Kendi videonuzda: takipçi ve sistem yan yana (mp4, skor grafiği, csv)
 python scripts/run_video.py --video video.mp4 --start 0 --box X Y W H --model vit.onnx --out out
 
+# Etkileşimli demo: hedefi fareyle seçin; takipçi ve sistem yan yana, altta sistemin o an ne yaptığı
+python scripts/demo.py video.mp4
+
 # Eğitim verisi üretimi
 python scripts/dump_features.py vit.onnx 70 feats_synth.npz
 
@@ -175,6 +177,12 @@ python scripts/compare_gates.py vit.onnx video.mp4 START X Y W H 12
 
 Videoda yeşil kutu takibi, kırmızı kutu kapanma durumundaki Kalman tahminini gösterir.
 
+### Demo
+Seçim ekranında `D/A` ve `E/Q` ile başlangıç karesine gidilir, hedef fareyle çizilir, `Enter` ile başlatılır. Oynarken: `Boşluk` durdurur, `E` tek kare ilerletir, `K` arama penceresi ve adayları gizler, `P` işlenen kareleri gerçek hızında yeniden oynatır, `R` yeni hedef seçtirir. Alt panelde durum açıklaması, takipçi skoru ve kimlik benzerliği (eşikleriyle), hafızadaki ilk görüntü, aranan görüntü ve zaman çizgisi bulunur. Normal takipte kimlik göstergesi gri çizilir: o sırada takibin sürmesine karar vermez (yalnızca geri dönüşlerde ve aranan görüntü güncellenirken kullanılır). Takip kararlarını `core/pipeline.py` verir; demo onları yalnızca gösterir.
+
+- Seçim yapmadan başlatmak: `--start KARE --box X Y W H`. Pencere açmadan videoya kaydetmek: `--box ... --save demo.mp4 --headless`.
+- Canlı oynatma videonun hızından yavaştır: iki takipçi işlemcide çalışır, ayrıca kimlik ağı ve ekran çizimi vardır. RTX 3050 dizüstüde 720p videolarda saniyede yaklaşık 4-8 kare ölçüldü.
+
 ## OTB100 verisi
 ```
 python scripts/download_otb.py
@@ -194,7 +202,7 @@ python scripts/run_benchmark.py --split val
 # Birkaç ayarı birlikte karşılaştırma
 python scripts/run_benchmark.py --split val --methods takipci esik:0.45 "esik:0.3,surdur" "esik:0.3,onay=3"
 ```
-`--synthetic_occlusion`: her sekanstan alınan bir kesite, hangi karelerde olduğu bilinen yapay bir engel eklenir ([utils/otb_occlusion.py](utils/otb_occlusion.py)); geri bulma oranı ve kapanma sonrası AUC de ölçülür. Engeller gerçek kapanmanın yerini tutmaz.
+`--synthetic_occlusion`: her sekanstan alınan bir kesite, hangi karelerde olduğu bilinen yapay bir engel eklenir ([utils/otb_occlusion.py](utils/otb_occlusion.py)); geri bulma oranı (10 kare içinde IoU > 0,5) ve kapanma sonrası AUC de ölçülür. Ayrıca `per_sequence.csv` dosyasına dönüş gecikmesi yazılır: hedef göründükten kaç kare sonra kutu 5 kare art arda IoU > 0,5 olmaya başlıyor (`reacquired`, `reacquire_delay`). Bu ikinci ölçü, hedefin engelin arkasından yavaş çıktığı videolarda 10 karelik sürenin yetmediği görülünce eklendi. Engeller gerçek kapanmanın yerini tutmaz.
 
 `,surdur`: kapanmada takipçi durdurulmaz, kendi toparlanırsa ona dönülür. `,onay=N`: kapanma ancak art arda N güvenilmeyen kareden sonra ilan edilir. İkisi de verilmezse takipçi ilk güvenilmeyen karede durdurulur.
 Kimlik kontrolü için önce eşikler belirlenir (ResNet18 ağırlıkları ilk çalıştırmada indirilir; `requirements-gpu.txt`):
