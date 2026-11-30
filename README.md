@@ -107,7 +107,6 @@ Sonuç eşiğe çok duyarlı: sentetik veride seçilen eşik bu videoya uymuyor.
 - OpenCV takipçisi tepki haritası vermediği için PSR gibi ölçüler kullanılamıyor.
 
 ## Planlananlar
-- Kimlik ağının neye baktığının görselleştirilmesi (Grad-CAM)
 - Güven modellerinin takipte neden fayda sağlamadığının incelenmesi
 - Sabit test bölmesinde nihai ölçüm
 
@@ -182,6 +181,16 @@ Seçim ekranında `D/A` ve `E/Q` ile başlangıç karesine gidilir, hedef fareyl
 
 - Seçim yapmadan başlatmak: `--start KARE --box X Y W H`. Pencere açmadan videoya kaydetmek: `--box ... --save demo.mp4 --headless`.
 - Canlı oynatma videonun hızından yavaştır: iki takipçi işlemcide çalışır, ayrıca kimlik ağı ve ekran çizimi vardır. RTX 3050 dizüstüde 720p videolarda saniyede yaklaşık 4-8 kare ölçüldü.
+
+### Kimlik ağı neye bakıyor? (Grad-CAM)
+```
+python scripts/gradcam.py video.mp4 --start 0 --box X Y W H --out gradcam.png
+```
+Videoyu varsayılan sistemle koşturup örnek kırpıntılar seçer (ilk görünüm, takip, yeniden bulunduğu kare, reddedilen adaylar) ve her birinde benzerlik puanını artıran bölgeleri hazır ve ince ayarlı ağ için yan yana gösterir ([core/gradcam.py](core/gradcam.py)). Okurken:
+- `layer4` haritası 4 x 4 hücredir (`--layer layer3` ile 8 x 8). Bu katmanda harita puanın konumlara göre tam dökümüdür, ama kabadır ve merkezde toplanmaya yatkındır: düz, dokusuz bir kırpıntıda hazır ağın haritası da ortada tepe yaptı. Bu yüzden ortadaki bir leke tek başına "ağ nesneye bakıyor" kanıtı sayılmamalı.
+- Kırpıntıyı kareye tamamlayan dolgu bölgelerine de katkı düşebiliyor; bunun puana etkisi incelenmedi.
+- Her harita kendi içinde ölçeklenir. Reddedilen bir adayda parlayan bölge "ret nedeni" değil, düşük puana en çok katkı veren yerdir.
+- Gradyan alınırken özellik vektörünün uzunluğu sabit sayılır; aksi halde birbirine çok benzeyen görüntülerde gradyan sıfıra gider ve harita gürültüye dönüşür.
 
 ## OTB100 verisi
 ```

@@ -126,10 +126,14 @@ class DeepIdentity(IdentityModel):
             backbone = new_backbone()
         self.network = backbone.to(self.device).eval()
 
+    def to_input(self, patch):
+        """BGR kırpıntı -> ağa verilen (1, 3, S, S) tensör."""
+        tensor = (square_image(patch).astype(np.float32) / 255.0 - IMAGENET_MEAN) / IMAGENET_STD
+        return self.torch.from_numpy(tensor.transpose(2, 0, 1)[None]).to(self.device)
+
     def describe(self, patch):
         """Birim uzunlukta özellik vektörü."""
-        tensor = (square_image(patch).astype(np.float32) / 255.0 - IMAGENET_MEAN) / IMAGENET_STD
-        tensor = self.torch.from_numpy(tensor.transpose(2, 0, 1)[None]).to(self.device)
+        tensor = self.to_input(patch)
         with self.torch.no_grad():
             features = self.network(tensor)[0]
         return self.torch.nn.functional.normalize(features, dim=0)
