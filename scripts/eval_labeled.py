@@ -1,7 +1,7 @@
 """Elle etiketlediğiniz videoda yöntemleri ölçer; istenirse yan yana video üretir.
 
 Kullanım:
-    python scripts/eval_labeled.py videos/geminiCreated/gemini_generated_s4.mp4
+    python scripts/eval_labeled.py videos/geminiCreated/T1_01.mp4
     python scripts/eval_labeled.py VIDEO --methods takipci "esik:0.3,surdur,kimlik=resnet,olcek" --save_video
 
 Takipçi, ilk etiketli kutunun karesinden ve o kutuyla başlatılır. AUC ve P@20 yalnızca "kutu" durumundaki
@@ -16,6 +16,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from core.backbone import OpenCVTracker
+from core.identity import default_identity_name
 from evaluation import benchmark
 from evaluation.experiment import Experiment
 from scripts.run_benchmark import load_identities
@@ -24,7 +25,7 @@ from utils.otb_dataset import Sequence
 from utils.video_io import read_frames
 from utils.video_labels import HIDDEN, LABELED, load_labels, resolve
 
-DEFAULT_METHODS = ["takipci", "esik:0.3,surdur,kimlik=resnet,olcek"]
+DEFAULT_METHODS = ["takipci", f"esik:0.3,surdur,kimlik={default_identity_name()},olcek"]  # varsayılan sistem
 
 
 def main(argv=None):

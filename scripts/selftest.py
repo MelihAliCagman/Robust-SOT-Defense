@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from configs.tracker_config import Config
+from configs.tracker_config import FIRST_VERSION, Config
 from core.backbone import OpenCVTracker
 from core.pipeline import run_baseline, run_pipeline
 from evaluation.metrics import per_frame, precision_at, recovery_rate, success_auc
@@ -56,7 +56,7 @@ def main():
 
     frames, gts = make_selftest_scene()
     frames, labels = apply_occlusion(frames, gts, start=45, length=30, kind="texture", mode="follow", seed=1)
-    cfg = Config()
+    cfg = Config(**FIRST_VERSION)  # kurulum testi: README'deki sayılar bu ayarla ölçüldü (kimlik ağı gerekmez)
 
     def new_tracker():
         return OpenCVTracker("vit", args.model)

@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from configs.tracker_config import Config
+from configs.tracker_config import FIRST_VERSION, Config
 from core.backbone import OpenCVTracker
 from core.confidence_net import ConfidenceNet, LearnedGate
 from core.pipeline import run_baseline, run_pipeline
@@ -123,7 +123,7 @@ def main():
 
     net = ConfidenceNet.load("confidence_net.pkl")
     thresholds = np.load("gate_thresholds.npz")  # iki kapının da eşiği doğrulamada seçilmiştir
-    cfg = Config()
+    cfg = Config(**FIRST_VERSION)
     cfg.score_thr, net_thr = float(thresholds["thr_s"]), float(thresholds["thr_p"])
     print(f"eşikler: skor {cfg.score_thr:.2f}, ağ {net_thr:.2f}")
 

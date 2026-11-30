@@ -9,8 +9,8 @@ Derin Öğrenme dersi dönem projesi. **Geliştirme sürüyor.**
 Takip edilen bir hedef (araç, kişi) köprü, ağaç, bina ya da duman arkasına geçtiğinde hazır takipçiler hedefi kaybedebilir veya yanlış bir nesneye kayabilir. Bu proje, hazır bir derin takipçinin üstüne şu katmanı ekler:
 
 1. Takipçi çıktısına güvenilip güvenilmeyeceğine karar vermek,
-2. Güvenilmediğinde takipçiyi durdurup konumu Kalman filtresiyle tahmin etmek,
-3. Hedef çıkınca onu yeniden bulup takipçiyi orada başlatmak.
+2. Güvenilmediğinde kutuyu Kalman filtresiyle tahmin etmek,
+3. Hedef çıkınca onu yeniden bulmak ve bulunan şeyin aynı hedef olduğunu doğrulamak.
 
 ## Nasıl çalışır?
 ```
@@ -20,15 +20,15 @@ Kare ──► [Donuk ViT takipçi] ──► kutu + güven skoru
                      │                          │
                   güvenilir                güvenilmez
                      │                          │
-           Kalman güncelle            Takipçiyi durdur, Kalman tahmini,
-           (yeşil kutu)               büyüyen pencerede hedefi ara (kırmızı kutu),
-                                      bulunca takipçiyi yeniden başlat
+           Kalman güncelle            Kalman tahmini (kırmızı kutu). Takipçi arkada çalışır;
+           (yeşil kutu)               büyüyen pencerede hedef aranır. Toparlanan takipçiye ya da
+                                      bulunan adaya yalnızca kimlik kontrolünden geçerse dönülür.
 ```
 - **Takipçi:** OpenCV ViT takipçisi, hazır ağırlıklarla (bu projede eğitilmez).
 - **Öğrenilmiş kapı:** Son 8 karenin skor, skor farkı, kutu sıçraması, alan oranı ve şablon benzerliğini kullanan modeller: ilk sürümde scikit-learn MLP; sonrasında elle geri yayılımlı NumPy ağı ve PyTorch ile doğrusal sınıflandırıcı, MLP, RNN, LSTM, GRU, Transformer encoder.
 - **Yeniden yakalama:** Şablon eşleştirme (NCC), ardından takipçi skoruyla doğrulama.
-- **Kimlik kontrolü (isteğe bağlı):** bulunan adayın, arkada çalışan takipçinin toparlanmasının ve aranan görüntünün güncellenmesinin ilk karedeki hedefe benzeyip benzemediği denetlenir (piksel, renk, hazır ResNet18 veya ince ayarlı Siyam ResNet18).
-- **Seçenekler:** kapanmada takipçi durdurulmayıp arkada çalıştırılabilir; kapanma, art arda birkaç güvenilmeyen kareden sonra ilan edilebilir.
+- **Kimlik kontrolü:** bulunan adayın, arkada çalışan takipçinin toparlanmasının ve aranan görüntünün güncellenmesinin ilk karedeki hedefe benzeyip benzemediği denetlenir (piksel, renk, hazır ResNet18 veya ince ayarlı Siyam ResNet18).
+- **Varsayılan ayar** ([configs/tracker_config.py](configs/tracker_config.py)): skor eşiği 0,30, takipçi durdurulmaz, temiz ilk görüntüyle ve üç boyutta arama; kimlik için ince ayarlı ResNet18 (ağırlığı yoksa hazır ResNet18). Takipçiyi durdurmak ve kapanmayı art arda birkaç güvenilmeyen kareden sonra ilan etmek seçenek olarak durur.
 
 ## Güncel sonuçlar
 Hepsi **ara sonuçtur**. OTB100 sayıları **doğrulama** bölmesindendir; ayarlar aynı veride karşılaştırıldığı için iyimser olabilir. **Test bölmesi henüz kullanılmadı.** Kısaca: ince ayarlı ResNet18 kimlik kontrolü ve çok ölçekli arama ile sistem doğrulamada hem normal videolarda hem yapay tam kapanmada hazır takipçiyi geçiyor. Bu seçimler aynı doğrulama verisinde yapıldı.
@@ -55,7 +55,7 @@ Success AUC; yapay kapanma sütunları üç farklı engel yerleşiminin ortalama
 - İnce ayarlı modelin eğitim sekanslarında seçilen eşiği yeni videolara uymadı (doğru hedeflerin yalnızca %36'sını kabul etti); bu yüzden onun eşiği doğrulama sekanslarında seçildi. Eğitimsiz yöntemlerin eşikleri eğitim sekanslarındandır.
 - İnce ayarlı modelin epoch'u, öğrenme oranı ve eşiği doğrulamada seçildiği için doğrulama sayıları onun lehine daha iyimser olabilir.
 - Doğrulamada 11 ayar karşılaştırıldı; seçim iyimserliği olabilir.
-- Eski varsayılan (eşik 0,45, durdurulur) normal videolarda 0,472 idi. Koddaki varsayılan henüz değiştirilmedi.
+- Koddaki varsayılan artık tablonun son satırıdır. Eski varsayılan (eşik 0,45, durdurulur) normal videolarda 0,472 idi. Benzer görünümlü iki aracın olduğu geliştirme videomuzda çok ölçekli arama sonucu kötüleştirdi (kutu iki aracı birden kapsadı).
 
 ### Güven modelleri
 Doğrulama karelerinde "takipçi kutusu doğru mu?" (OTB eğitim sekanslarında eğitildi, 3 tohum, model başına öğrenme oranı araması):
@@ -94,7 +94,7 @@ Aşağıdakiler eski varsayılan ayar ve scikit-learn MLP ile ölçülmüştür.
 |---|---|---|
 | Takipçi tek başına | 0,350 | 0,405 |
 | Skor eşiği 0,61 (sentetik doğrulamada seçilen) | 0,320 | 0,411 |
-| Skor eşiği 0,45 (varsayılan) | 0,740 | 0,924 |
+| Skor eşiği 0,45 (ilk sürümün varsayılanı) | 0,740 | 0,924 |
 | Öğrenilmiş kapı | 0,645 | 0,903 |
 
 Sonuç eşiğe çok duyarlı: sentetik veride seçilen eşik bu videoya uymuyor. Varsayılan 0,45 eşiğinin hangi veriye bakılarak belirlendiği bilinmediği için bağımsız bir seçim sayılmamalı. Tek videodan genel sonuç çıkarılamaz.
@@ -170,6 +170,8 @@ python scripts/compare_gates.py vit.onnx video.mp4 START X Y W H 12
 - `--video` bir görüntü klasörü de olabilir.
 - Eğitim ve karşılaştırma video gerektirmez. İsteğe bağlı video bölümü yalnızca **kırmızı** hedefli videolarda anlamlıdır: etiket renkten yaklaşık olarak çıkarılır.
 - Selftest için 27 Kasım 2026 ölçümü: takipçi 0,754 / skor + Kalman 0,421 / yeniden yakalamalı 0,828 (Success AUC). Farklı ortamlarda değerler değişebilir.
+- `selftest.py` ve `compare_gates.py`, yukarıdaki ilk sürüm sayıları tekrarlanabilsin diye ilk sürümün ayarını (`FIRST_VERSION`) kullanır; kimlik ağı gerektirmez.
+- `run_video.py` güncel varsayılan sistemi çalıştırır ve PyTorch ister (`requirements-gpu.txt`; hazır ResNet18 ağırlığı ilk çalıştırmada indirilir). Eğitilmiş ağırlık depoda olmadığı için, `train_siamese.py` çalıştırılmadıysa hazır ResNet18 kullanılır ve bu ekrana yazılır. `--kimlik yok` kimlik kontrolünü kapatır; bu birleşim ölçülmemiştir.
 
 Videoda yeşil kutu takibi, kırmızı kutu kapanma durumundaki Kalman tahminini gösterir.
 

@@ -5,6 +5,8 @@ Kullanım:
 --video bir jpg/png kare klasörü de olabilir (OTB biçimi).
 Çıktılar: <out>_side_by_side.mp4, <out>_score.png, <out>.csv
 Gerçek etiket kullanılmaz; çıktılar görsel karşılaştırma içindir.
+Kimlik kontrolü PyTorch ister. --kimlik verilmezse, eğitilmiş ağırlık varsa "siam", yoksa "resnet" kullanılır;
+"yok" kimlik kontrolünü kapatır (bu birleşim ölçülmemiştir).
 """
 import argparse
 import csv
@@ -21,6 +23,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from configs.tracker_config import Config
 from core.backbone import OpenCVTracker
+from core.identity import default_identity_name, load_identity
 from core.pipeline import OCCLUDED, run_baseline, run_pipeline
 from utils.drawing import draw_result
 from utils.video_io import read_frames
@@ -39,6 +42,8 @@ def parse_args():
     parser.add_argument("--max_frames", type=int, default=400)
     parser.add_argument("--scale", type=float, default=1.0, help="kareleri ve kutuyu ölçekler")
     parser.add_argument("--out", default="out", help="çıktı dosyalarının ön adı")
+    parser.add_argument("--kimlik", choices=["siam", "resnet", "yok"],
+                        help="kimlik kontrolü (varsayılan: eğitilmiş ağırlık varsa siam, yoksa resnet)")
     return parser.parse_args()
 
 
@@ -89,7 +94,14 @@ def main():
         return OpenCVTracker("vit", args.model)
 
     baseline = run_baseline(frames, box, new_tracker())
-    system = run_pipeline(frames, box, new_tracker(), Config())
+    name = args.kimlik or default_identity_name()
+    identity, cfg = None, Config()
+    if name != "yok":
+        if args.kimlik is None and name == "resnet":
+            print("Eğitilmiş kimlik ağırlığı (models/siam_resnet18.pt) yok: hazır ResNet18 kullanılıyor.")
+        identity, cfg.identity_thr = load_identity(name)
+    print(f"kimlik kontrolü: {name}")
+    system = run_pipeline(frames, box, new_tracker(), cfg, identity=identity)
 
     video_path, plot_path, csv_path = args.out + "_side_by_side.mp4", args.out + "_score.png", args.out + ".csv"
     write_video(video_path, frames, baseline, system)

@@ -1,7 +1,7 @@
 """Videoda hedefi fareyle etiketleme aracı.
 
 Kullanım (kod kökünden):
-    python scripts/label_video.py videos/geminiCreated/gemini_generated_s4.mp4
+    python scripts/label_video.py videos/geminiCreated/T1_01.mp4
 
 Etiket dosyası: videos/labels/<video adı>.json (her değişiklikte kendiliğinden kaydedilir).
 

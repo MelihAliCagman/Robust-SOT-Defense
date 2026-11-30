@@ -12,6 +12,7 @@ Her yöntem aynı arayüzü taşır:
 
 Karar eşiği yönteme özgüdür; OTB eğitim sekanslarında belirlenir (scripts/calibrate_identity.py).
 """
+import json
 from pathlib import Path
 
 import cv2
@@ -22,6 +23,7 @@ from utils.bbox_tools import clip_box
 HIST_BINS = (16, 4, 4)  # ton, doygunluk, parlaklık
 EMBED_SIZE = 128        # ResNet18'e verilen kare kırpıntının kenarı (piksel); hedefler küçüktür
 SIAMESE_WEIGHTS = Path(__file__).resolve().parents[1] / "models" / "siam_resnet18.pt"
+THRESHOLDS_FILE = Path(__file__).resolve().parents[1] / "configs" / "identity_thresholds.json"
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], np.float32)
 
@@ -158,3 +160,14 @@ def build_identity(name, **options):
     if name not in available:
         raise ValueError(f"Bilinmeyen kimlik yöntemi: {name!r} (seçenekler: {', '.join(available)})")
     return available[name](**options)
+
+
+def default_identity_name(weights=SIAMESE_WEIGHTS):
+    """İnce ayarlı ağırlık bu bilgisayarda varsa "siam", yoksa hazır "resnet" (ağırlık depoda tutulmaz)."""
+    return SiameseIdentity.name if Path(weights).is_file() else DeepIdentity.name
+
+
+def load_identity(name, thresholds_file=THRESHOLDS_FILE):
+    """Döner: (kimlik modeli, o yönteme ait karar eşiği)."""
+    threshold = float(json.loads(Path(thresholds_file).read_text(encoding="utf-8"))[name])
+    return build_identity(name), threshold
