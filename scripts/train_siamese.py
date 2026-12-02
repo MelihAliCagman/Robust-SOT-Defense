@@ -11,6 +11,10 @@ BAŞKA sahne gruplarının hedefleri arasından referansa en çok benzeyen.
   AUROC'u ölçülür. En iyi epoch bu ölçüte göre seçilir (0. epoch = eğitimsiz R1). Test kullanılmaz.
 - Birkaç öğrenme oranı verilirse hepsi eğitilir, doğrulamada en iyisi saklanır.
 
+Ablation seçenekleri (varsayılanlar yukarıdaki tasarımdır): --trainable layer3 layer4 (eğitilen bloklar),
+--no_augment (veri artırma kapalı), --bn_train (toplu normalizasyon eğitimde açık). Bir deneme için ağırlıkları
+başka bir dosyaya yazmak üzere --out verilmelidir; yoksa models/siam_resnet18.pt ezilir.
+
 Kullanım: python scripts/train_siamese.py [--lr 3e-5 1e-4 3e-4]
 Çıktı: experiments/ altında kayıt ve models/siam_resnet18.pt
 """
@@ -132,7 +136,7 @@ def reference_auroc(network, data, device):
 def train(train_data, val_data, groups, lr, args, device, log):
     torch.manual_seed(args.seed)
     network = new_backbone().to(device)
-    optimizer = torch.optim.AdamW(freeze_except(network, TRAINABLE), lr=lr, weight_decay=args.weight_decay)
+    optimizer = torch.optim.AdamW(freeze_except(network, tuple(args.trainable)), lr=lr, weight_decay=args.weight_decay)
     sampler = TripletSampler(train_data, groups, args.seed)
     generator = torch.Generator(device=device).manual_seed(args.seed)
     pooled, within = reference_auroc(network, val_data, device)
@@ -140,12 +144,15 @@ def train(train_data, val_data, groups, lr, args, device, log):
     best = (pooled + within, 0, copy.deepcopy(network.state_dict()))
     log(f"  lr={lr:g} epoch  0 (eğitimsiz): doğrulama AUROC {pooled:.4f}, sekans içi {within:.4f}")
     for epoch in range(1, args.epochs + 1):
-        network.eval()  # toplu normalizasyon istatistikleri sabit kalır; gradyan yine hesaplanır
+        # varsayılan: toplu normalizasyon istatistikleri sabit kalır (eval); gradyan yine hesaplanır
+        network.train() if args.bn_train else network.eval()
         total, violated = 0.0, 0.0
         for _ in range(STEPS_PER_EPOCH):
             anchors, positives, negatives, chosen = sampler.batch(args.batch_size)
             order = np.concatenate([anchors, positives, negatives.ravel()])
-            batch = augment(to_batch(train_data.images[order], device), generator)
+            batch = to_batch(train_data.images[order], device)
+            if not args.no_augment:
+                batch = augment(batch, generator)
             features = embed(network, batch)
             size, pool = negatives.shape
             loss, violations = triplet_loss(features[:size], features[size:2 * size],
@@ -178,6 +185,9 @@ def main():
     parser.add_argument("--batch_size", type=int, default=32, help="yığındaki üçlü sayısı")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", default=SIAMESE_WEIGHTS)
+    parser.add_argument("--trainable", nargs="+", default=[TRAINABLE], help="eğitilen blok adları (layer3 layer4 ...)")
+    parser.add_argument("--no_augment", action="store_true", help="veri artırmayı kapat")
+    parser.add_argument("--bn_train", action="store_true", help="toplu normalizasyonu eğitim kipinde çalıştır")
     parser.add_argument("--run_name", default="siyam_egitimi")
     parser.add_argument("--log_dir")
     args = parser.parse_args()
@@ -195,7 +205,7 @@ def main():
     groups = scene_groups(splits["train"].names)
 
     params = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items() if k != "log_dir"}
-    params.update(margin=MARGIN, trainable=TRAINABLE, steps_per_epoch=STEPS_PER_EPOCH, device=device,
+    params.update(margin=MARGIN, steps_per_epoch=STEPS_PER_EPOCH, device=device,
                   train_images=len(splits["train"].images), val_images=len(splits["val"].images),
                   train_sequences=splits["train"].names, val_sequences=splits["val"].names,
                   selection="doğrulama AUROC + sekans içi AUROC")

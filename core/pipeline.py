@@ -15,6 +15,8 @@ Her kare için sonuç sözlüğü: box [x, y, w, h], state, score, ncc.
 iterate_pipeline sonuçları kare kare verir (canlı gösterim için); run_pipeline hepsini liste yapar.
 Kapanma kararı varsayılan olarak skor eşiğidir; öğrenilmiş güven ağı gate parametresiyle verilir.
 """
+from collections import deque
+
 import cv2
 
 from core.features import ncc_to_template
@@ -136,7 +138,8 @@ def iterate_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None, i
                takipci_onaylamadi | bulundu | vazgecildi | arama_kapali
         template: aranan güncel görüntü. Kapanmada ayrıca predicted (Kalman kutusu), shadow (arkadaki
         takipçinin kutusu), shadow_trusted; arama yapıldıysa window, candidates [(kutu, kimlik
-        benzerliği veya None)], chosen, verify_score.
+        benzerliği veya None)], chosen, verify_score. growth: kutu alanı aşırı büyüdüğü için güvenilmeyen
+        karede büyüme oranı.
     """
     if cfg.confirm_frames < 1:
         raise ValueError("confirm_frames en az 1 olmalı")
@@ -162,8 +165,17 @@ def iterate_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None, i
                 trace["event"] = event
             trace.update(values, template=templ)
 
+    sizes = deque([init_box[2] * init_box[3]], maxlen=max(1, cfg.growth_frames))  # son güvenilen kutuların alanı
+
+    def grew(box):
+        """Kutu alanı son güvenilen kutuların en eskisinin cfg.max_growth katını aştı mı (kapalıysa hep False)."""
+        return cfg.max_growth > 0 and box[2] * box[3] > cfg.max_growth * sizes[0]
+
     def is_trusted(frame, ok, box, score):
         if not ok:
+            return False
+        if grew(box):
+            note(growth=box[2] * box[3] / sizes[0])
             return False
         if gate is not None:
             return gate(score, ncc_to_template(frame, box, first_templ), box, last_good)
@@ -175,6 +187,7 @@ def iterate_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None, i
         kalman.predict()
         kalman.update(box)
         last_good, low_count = box, 0
+        sizes.append(box[2] * box[3])
         # şablon yalnızca çok güvenilen (ve kimliği uyan) karede güncellenir
         if score >= cfg.template_update_thr and same_target(frame, box):
             crop = _crop(frame, box)
@@ -242,6 +255,8 @@ def iterate_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None, i
             tracker = verifier
             kalman.update(candidate)
             last_good, state, low_count = candidate, TRACKING, 0
+            sizes.clear()
+            sizes.append(candidate[2] * candidate[3])
             if gate is not None and hasattr(gate, "reset"):
                 gate.reset()  # takipçi yeniden başladı: kapı kapanma öncesi geçmişi unutsun
             yield _result(candidate, TRACKING, score, ncc)

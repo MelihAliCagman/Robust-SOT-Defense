@@ -15,6 +15,8 @@ class Config:
     template_update_thr: float = 0.6   # aranan görüntü yalnızca skor bunun üstündeyken güncellenir
     confirm_frames: int = 1            # kapanma, art arda bu kadar güvenilmeyen kareden sonra ilan edilir
     keep_tracking: bool = True         # True: kapanmada takipçi arkada çalışmaya devam eder, toparlanırsa ona dönülür
+    max_growth: float = 0.0            # > 0: kutu alanı son growth_frames güvenilen kutunun en eskisinin bu katını aşarsa güvenilmez
+    growth_frames: int = 5             # max_growth'un karşılaştırdığı geçmişin uzunluğu (kare)
 
     # yeniden yakalama
     redetect_thr: float = 0.55         # şablon eşleşmesi (NCC) eşiği

@@ -62,6 +62,8 @@ Success AUC; yapay kapanma sütunları üç farklı engel yerleşiminin ortalama
 - "Aynı nesne mi?" sorusunda doğrulama AUROC: piksel benzerliği 0,861, renk 0,833, hazır ResNet18 0,950, ince ayarlı ResNet18 0,980. Aynı doğru-hedef kabul oranında (%88) yanlış adayları reddetme: hazır %84,0, ince ayarlı %95,5.
 - İnce ayarlı modelin eğitim sekanslarında seçilen eşiği yeni videolara uymadı (doğru hedeflerin yalnızca %36'sını kabul etti); bu yüzden onun eşiği doğrulama sekanslarında seçildi. Eğitimsiz yöntemlerin eşikleri eğitim sekanslarındandır.
 - İnce ayarlı modelin epoch'u, öğrenme oranı ve eşiği doğrulamada seçildiği için doğrulama sayıları onun lehine daha iyimser olabilir.
+- Eğitimi 4 farklı tohumla tekrarlayınca (lr 1e-4, epoch doğrulamada seçilir) dördü de hazır ağı geçti: AUROC 0,982 ± 0,006 (hazır 0,950), sekans içi 0,976 ± 0,005 (0,948), hazır ağın kabul oranında (%88) yanlış aday reddi %96,4 ± 1,6 (%84,0). Aynı tohumun yeniden koşusu bile bit düzeyinde aynı sonucu vermedi (GPU hesabı). Aynı kabul oranını veren eşik tohumdan tohuma 0,47 ile 0,62 arasında değişti: her yeni eğitimde eşik yeniden belirlenmelidir.
+- Tasarım seçenekleri (tek tohum, açıklayıcı): son iki bloğu da eğitmek (AUROC 0,976), veri artırmayı kapatmak (0,972) ve toplu normalizasyonu açmak (0,976) tohumlar arası değişimden (0,974-0,989) açıkça ayrılmadı; ilk ve üçüncüsünde en iyi epoch 1'dir (hemen ezberleme).
 - Doğrulamada 13 ayar karşılaştırıldı; seçim iyimserliği olabilir.
 - Koddaki varsayılan artık tablonun son satırıdır. Eski varsayılan (eşik 0,45, durdurulur) normal videolarda 0,472 idi. Benzer görünümlü iki aracın olduğu bir geliştirme videosunda (elle etiketli) sistem hazır takipçiden kötü kaldı (AUC 0,47; takipçi 0,62): hedefi köprüden sonra daha erken yakaladı, ama bir süre sonra kutu iki aracı birden kapsayacak şekilde büyüdü. Bu, çok ölçekli arama olmadan da yaşandı (0,48).
 
@@ -108,6 +110,7 @@ Aşağıdakiler eski varsayılan ayar ve scikit-learn MLP ile ölçülmüştür.
 Sonuç eşiğe çok duyarlı: sentetik veride seçilen eşik bu videoya uymuyor. Varsayılan 0,45 eşiğinin hangi veriye bakılarak belirlendiği bilinmediği için bağımsız bir seçim sayılmamalı. Tek videodan genel sonuç çıkarılamaz.
 
 ## Sınırlılıklar
+- Kutu aniden büyüyünce güvenmeme kuralı (`,buyume=1.5`; kutu alanı son 5 güvenilen kutunun en eskisinin 1,5 katını aşarsa) denendi: benzer iki araçlı geliştirme videosunu düzeltti (AUC 0,468 -> 0,684), ama OTB doğrulamada ortalamayı düşürdü (normal 0,633 -> 0,591, kapanma 0,584 -> 0,564; en çok Crowds ve MotorRolling), bu yüzden varsayılan değil, kapalı bir seçenektir.
 - Kapanma sırasında tahmin kutusu hedefin gerisinde kalabilir.
 - Aday konumlar piksel benzerliğiyle üretilir. Kimlik kontrolü görünümü aynı olan iki nesneyi (ör. aynı model iki araç) ayıramaz.
 - Güven modelleri yalnızca 5 sayısal özellik görüyor; görüntünün kendisine bakmıyor. ResNet18 yalnızca kimlik kontrolünde kullanılıyor.
@@ -188,7 +191,7 @@ Videoda yeşil kutu takibi, kırmızı kutu kapanma durumundaki Kalman tahminini
 Seçim ekranında `D/A` ve `E/Q` ile başlangıç karesine gidilir, hedef fareyle çizilir, `Enter` ile başlatılır. Oynarken: `Boşluk` durdurur, `E` tek kare ilerletir, `K` arama penceresi ve adayları gizler, `P` işlenen kareleri gerçek hızında yeniden oynatır, `R` yeni hedef seçtirir. Alt panelde durum açıklaması, takipçi skoru ve kimlik benzerliği (eşikleriyle), hafızadaki ilk görüntü, aranan görüntü ve zaman çizgisi bulunur. Normal takipte kimlik göstergesi gri çizilir: o sırada takibin sürmesine karar vermez (yalnızca geri dönüşlerde ve aranan görüntü güncellenirken kullanılır). Takip kararlarını `core/pipeline.py` verir; demo onları yalnızca gösterir.
 
 - Seçim yapmadan başlatmak: `--start KARE --box X Y W H`. Pencere açmadan videoya kaydetmek: `--box ... --save demo.mp4 --headless`.
-- Canlı oynatma videonun hızından yavaştır: iki takipçi işlemcide çalışır, ayrıca kimlik ağı ve ekran çizimi vardır. RTX 3050 dizüstüde 720p videolarda saniyede yaklaşık 4-8 kare ölçüldü.
+- Canlı oynatma videonun hızından yavaştır: iki takipçi işlemcide çalışır, ayrıca kimlik ağı ve ekran çizimi vardır. Hazır takipçi sistemle paralel çalışır, sıradaki kareler arka planda hazırlanır; arka planda eğitim koşarken bile RTX 3050 dizüstüde 720p videolarda saniyede yaklaşık 11 kare ölçüldü (sıralı yürütmede 8). Akıcı izlemek için `P` ile tekrar oynatılabilir.
 
 ### Kimlik ağı neye bakıyor? (Grad-CAM)
 ```

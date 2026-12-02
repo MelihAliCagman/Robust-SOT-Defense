@@ -11,12 +11,17 @@ Oynatma:       Boşluk: durdur/sürdür | E: duraklamışken tek kare | K: iç i
 Akıcı tekrar:  o ana kadar işlenen kareler gerçek hızında yeniden oynar. Boşluk: durdur | E/Q: ileri/geri |
                P veya Esc: demoya dön
 Canlı oynatma, bilgisayar yetişemezse videonun hızından yavaş olur (iki takipçi, kimlik ağı ve çizim).
+Hız için hazır takipçi ayrı bir iş parçacığında sistemle paralel çalışır ve sıradaki kareler arka planda önceden
+hazırlanır; sonuçlar sıralı yürütmeyle aynıdır.
 
 Takip kararları core/pipeline.py'de verilir; demo onları yalnızca gösterir. Kimlik kontrolü PyTorch ister.
 """
 import argparse
+import queue
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -43,6 +48,7 @@ class Session:
         self.frames, self.box, self.identity = frames, [float(v) for v in box], identity
         self.baseline_tracker = new_tracker()
         self.baseline_tracker.init(frames[0], self.box)
+        self.pool = ThreadPoolExecutor(max_workers=1)  # hazır takipçi sistemle paralel çalışır
         self.trace = {}
         self.system = iterate_pipeline(frames, self.box, new_tracker(), cfg, identity=identity, trace=self.trace)
         self.index, self.history = -1, []
@@ -51,16 +57,20 @@ class Session:
     def finished(self):
         return self.index + 1 >= len(self.frames)
 
+    def close(self):
+        self.pool.shutdown(wait=True)
+
     def step(self, first_number=1):
         """Sıradaki kareyi işler. Döner: (kare, FrameInfo, kırpıntılar)."""
         self.index += 1
         frame = self.frames[self.index]
-        if self.index == 0:
+        pending = None if self.index == 0 else self.pool.submit(self.baseline_tracker.update, frame)
+        result = next(self.system)
+        if pending is None:
             baseline = {"box": list(self.box), "score": 1.0}
         else:
-            ok, box, score = self.baseline_tracker.update(frame)
+            ok, box, score = pending.result()
             baseline = {"box": box if ok else list(LOST_BOX), "score": score}
-        result = next(self.system)
         trace = dict(self.trace)
 
         # gösterim için benzerlik: takipte kutununki, kapanmada en çok benzeyen adayınki
@@ -82,6 +92,50 @@ class Session:
                          result, trace, similarity, of, rejected)
         crops = {"referans": self.reference_crop, "aranan": trace.get("template"), "simdi": shown}
         return frame, info, crops
+
+
+class Prefetcher:
+    """Sıradaki kareleri ayrı bir iş parçacığında önceden işler; ekran çizimi bunlarla çakışır.
+
+    get(): sıradaki (kare, bilgi, kırpıntılar); video bittiyse None. İş parçacığındaki hata get()'te yükselir.
+    """
+
+    def __init__(self, session, first_number, depth=3):
+        self.session, self.first_number = session, first_number
+        self.items, self.stopped, self.done = queue.Queue(maxsize=depth), threading.Event(), False
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _put(self, item):
+        while not self.stopped.is_set():
+            try:
+                self.items.put(item, timeout=0.1)
+                return
+            except queue.Full:
+                continue
+
+    def _run(self):
+        try:
+            while not self.stopped.is_set() and not self.session.finished():
+                self._put(self.session.step(self.first_number))
+            self._put(None)
+        except BaseException as error:  # noqa: BLE001  hata ana iş parçacığında yükselsin
+            self._put(error)
+
+    def get(self):
+        item = self.items.get()
+        if item is None:
+            self.done = True
+            return None
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    def stop(self):
+        self.stopped.set()
+        while not self.items.empty():
+            self.items.get_nowait()
+        self.thread.join(timeout=10)
 
 
 class Selector:
@@ -194,16 +248,31 @@ class Replay:
 
 def play(session, view, first_number, fps, writer=None, headless=False):
     """Döner: "yeniden" (hedef yeniden seçilecek) ya da "cik"."""
-    paused, slow, show_inside, current, replay = False, False, True, None, Replay()
+    replay = Replay()
+    prefetch = None if headless else Prefetcher(session, first_number)
+    try:
+        return _play_loop(session, view, first_number, fps, writer, headless, prefetch, replay)
+    finally:
+        if prefetch is not None:
+            prefetch.stop()
+        session.close()
+
+
+def _play_loop(session, view, first_number, fps, writer, headless, prefetch, replay):
+    paused, slow, show_inside, current = False, False, True, None
     footer = "Boşluk: durdur | E: tek kare | K: iç işleyiş | Y: yavaş | P: akıcı tekrar | R: yeni hedef | Esc: çık"
     while True:
         started = time.perf_counter()
         advanced = False
-        if (not paused or current is None) and not session.finished():
-            current = session.step(first_number)
-            advanced = True
+        if (not paused or current is None) and not (prefetch.done if prefetch else session.finished()):
+            item = prefetch.get() if prefetch else session.step(first_number)
+            if item is not None:
+                current, advanced = item, True
+        if current is None:  # video hiç kare vermedi
+            return "cik"
         frame, info, crops = current
-        image = view.render(frame, info, session.history, crops, show_inside, "" if headless else footer)
+        history = session.history[:info.number - first_number + 1]  # önceden hazırlanan kareler gösterilmez
+        image = view.render(frame, info, history, crops, show_inside, "" if headless else footer)
         if advanced:
             if writer is not None:
                 writer.write(image)
@@ -219,12 +288,15 @@ def play(session, view, first_number, fps, writer=None, headless=False):
         key = ord(chr(key).lower()) if key < 128 else key
         if key == SPACE:
             paused = not paused
-        elif key == ord("e") and paused and not session.finished():
-            current = session.step(first_number)
-            picture = view.render(*current[:2], session.history, current[2], show_inside, footer)
-            replay.add(picture)
-            if writer is not None:
-                writer.write(picture)
+        elif key == ord("e") and paused and not prefetch.done:
+            item = prefetch.get()
+            if item is not None:
+                current = item
+                history = session.history[:current[1].number - first_number + 1]
+                picture = view.render(*current[:2], history, current[2], show_inside, footer)
+                replay.add(picture)
+                if writer is not None:
+                    writer.write(picture)
         elif key == ord("p"):
             replay.show(fps)
             paused = True
