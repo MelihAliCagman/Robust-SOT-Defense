@@ -29,10 +29,10 @@ from utils.otb_occlusion import make_clip
 EVALUATION_SEEDS = {0, 1, 2}  # run_benchmark ölçümlerinde kullanılan tohumlar
 
 
-def extract_clip(frames, boxes, valid, tracker, hidden=None):
+def extract_clip(frames, boxes, valid, tracker, hidden=None, observer=None):
     """Bir kesitin kare sütunları. boxes, valid: bütün kareler için (ilk kare dahil)."""
     gts = [box if good else None for box, good in zip(boxes.tolist(), valid)]
-    features, y, ok, score = track_features(frames, boxes[0].tolist(), tracker, gts, hidden)
+    features, y, ok, score = track_features(frames, boxes[0].tolist(), tracker, gts, hidden, observer)
     return {"features": features, "y": y, "ok": ok, "score": score, "usable": ok & valid[1:]}
 
 

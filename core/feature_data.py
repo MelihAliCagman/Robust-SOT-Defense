@@ -16,11 +16,13 @@ CORRECT_IOU = 0.5
 COLUMNS = ("features", "y", "score", "ok", "usable", "clip")
 
 
-def track_features(frames, init_box, tracker, gts=None, vis_label=None):
+def track_features(frames, init_box, tracker, gts=None, vis_label=None, observer=None):
     """Takipçiyi serbest koşturur. Kutular [x, y, w, h].
 
     gts: kare başına gerçek kutu ya da None (hedef görünmüyor).
     vis_label: kare başına 1 = örtülü, 0 = görünür.
+    observer: verilirse her karede observer(kare, kutu, takipçi_başarılı_mı) çağrılır (örneğin kutunun görüntü
+        özelliğini çıkarmak için); özellikleri ve etiketleri etkilemez.
     Döner: (özellikler (N, 4), y, takipçi_başarılı_mı, skor). N = kare sayısı - 1.
     """
     tracker.init(frames[0], init_box)
@@ -35,6 +37,8 @@ def track_features(frames, init_box, tracker, gts=None, vis_label=None):
     for t in range(1, len(frames)):
         ok, box, score = tracker.update(frames[t])
         box = box if ok else last_good
+        if observer is not None:
+            observer(frames[t], box, ok)
         ncc = ncc_to_template(frames[t], box, template) if ok and box[2] > 1 else -1.0
         features.append(frame_features(score, box, previous, ncc))
         previous = box
