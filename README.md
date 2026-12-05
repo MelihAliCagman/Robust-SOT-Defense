@@ -78,6 +78,11 @@ Satırdaki değerler AUROC'tur. **Uçtan uca takipte bu modellerin hiçbiri basi
 
 Eğitim deneylerinde (MLP) belirleyici etken öğrenme oranıydı; optimizasyon yöntemleri ve öğrenme oranı planları benzer sonuç verdi, dropout sonucu hafifçe kötüleştirdi.
 
+Ek eğitim deneyleri (hepsi açıklayıcı; 3 tohum, doğrulama; model değişmedi):
+- **Aktivasyon, başlatma, normalizasyon, kayıp** (`scripts/run_experiments_ek.py`, MLP): tanh en iyi sonucu verdi (AUROC 0,937; ReLU 0,928; fark tohumlar arası değişimin üstünde). Sigmoid yavaş yakınsadı (60 epoch sınırına dayandı). He, Xavier ve küçük rastgele başlatma varsayılandan ayrılmadı; **hepsi sıfır başlatma hiç öğrenemedi** (AUROC 0,500, simetri). Yığın normalizasyonu ayrılmadı, katman normalizasyonu hafif kötüydü (0,921) ve en iyi epoch'u 19'dan 47'ye çıkardı. Sınıf ağırlıklı ve focal kayıp AUROC'u değiştirmedi (doğrulama kaybı düz cross-entropy olduğu için bu kayıplarda doğal olarak daha kötü görünür).
+- **Gradyan normları** (`scripts/run_e11_gradyan.py`): RNN'de eski kareler karara çabuk etkisini yitirdi (K=16'da ilk adım / son adım gradyan oranı 0,012); LSTM bunu en iyi korudu (K=8'de 0,81, K=16'da 0,13), GRU ortada. K=32'de üçünde de çok küçük (0,006-0,007); eğitim zaten 1-2 epoch'ta durdu. Gradyan kırpma sonucu değiştirmedi (gradyan normları 0,2-1,0: patlama yok). Daha uzun pencere AUROC'u biraz artırdı (RNN 8 karede 0,936, 32 karede 0,940); takipte sınanmadı.
+- **Görselleştirmeler** (`scripts/gorsellestir.py`, çıktı `videos/gorseller/`): ilk katman filtreleri; ince ayarda yalnızca layer4 değişti (göreli ağırlık değişimi %11,4); vanilla saliency; t-SNE (doğrulama kırpıntıları; hazır ve ince ayarlı gömme için aynı sekanstan komşu oranı 0,993 ve 0,990: iki ağ da hedefleri sekansa göre kümeliyor, ince ayarın kazancı bu ölçüde görünmüyor); güven modeli Transformer'ının dikkati neredeyse düz (8 karenin her birine yaklaşık %12,5).
+
 ### İlk sürümün sentetik veri sonuçları
 Aşağıdakiler eski varsayılan ayar ve scikit-learn MLP ile ölçülmüştür.
 

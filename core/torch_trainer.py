@@ -18,6 +18,7 @@ from core.torch_models import build_model
 MIN_IMPROVEMENT = 1e-4  # erken durdurmada "iyileşme" sayılan en küçük kayıp düşüşü
 OPTIMIZERS = ("sgd", "momentum", "adam", "adamw")
 SCHEDULES = ("constant", "cosine", "warmup")
+LOSSES = ("ce", "weighted", "focal")  # cross-entropy, sınıf ağırlıklı cross-entropy, focal kayıp
 COSINE_FINAL = 0.01  # kosinüs planının sonunda kalan öğrenme oranı kesri
 
 
@@ -44,15 +45,17 @@ class TorchConfidenceModel:
 
     def __init__(self, model="mlp", K=8, F=5, model_options=None, optimizer="adamw", lr=1e-3, weight_decay=1e-3,
                  batch_size=256, max_epochs=100, patience=10, seed=0, device=None, schedule="constant",
-                 schedule_epochs=20, warmup_epochs=2):
+                 schedule_epochs=20, warmup_epochs=2, loss="ce", focal_gamma=2.0, clip_grad=None):
         if optimizer not in OPTIMIZERS:
             raise ValueError(f"Bilinmeyen optimizasyon yöntemi: {optimizer!r} (seçenekler: {', '.join(OPTIMIZERS)})")
         if schedule not in SCHEDULES:
             raise ValueError(f"Bilinmeyen öğrenme oranı planı: {schedule!r} (seçenekler: {', '.join(SCHEDULES)})")
+        if loss not in LOSSES:
+            raise ValueError(f"Bilinmeyen kayıp: {loss!r} (seçenekler: {', '.join(LOSSES)})")
         self.config = dict(model=model, K=K, F=F, model_options=model_options or {}, optimizer=optimizer, lr=lr,
                            weight_decay=weight_decay, batch_size=batch_size, max_epochs=max_epochs,
                            patience=patience, seed=seed, schedule=schedule, schedule_epochs=schedule_epochs,
-                           warmup_epochs=warmup_epochs)
+                           warmup_epochs=warmup_epochs, loss=loss, focal_gamma=focal_gamma, clip_grad=clip_grad)
         self.K = K
         self.device = device or default_device()
         torch.manual_seed(seed)  # ağırlık başlatma tekrarlanabilir
@@ -87,6 +90,16 @@ class TorchConfidenceModel:
             return torch.optim.Adam(parameters, lr=lr, weight_decay=decay)
         return torch.optim.AdamW(parameters, lr=lr, weight_decay=decay)
 
+    def _training_loss(self, logits, targets, class_weight):
+        """Eğitim kaybı. Doğrulama kaybı (loss) her zaman düz cross-entropy'dir: değişkenler karşılaştırılabilsin."""
+        kind = self.config["loss"]
+        if kind == "weighted":
+            return nn.functional.cross_entropy(logits, targets, weight=class_weight)
+        if kind == "focal":  # kolay örneklerin kaybını (1 - p)^gamma ile küçültür
+            log_p = nn.functional.log_softmax(logits, 1).gather(1, targets[:, None])[:, 0]
+            return -((1 - log_p.exp()) ** self.config["focal_gamma"] * log_p).mean()
+        return nn.functional.cross_entropy(logits, targets)
+
     @torch.no_grad()
     def loss(self, X, y):
         """Verilen veride ortalama cross-entropy (eğitim yapılmaz, dropout kapalı)."""
@@ -110,6 +123,9 @@ class TorchConfidenceModel:
         steps_per_epoch = int(np.ceil(len(inputs) / self.config["batch_size"]))
         total_steps = self.config["schedule_epochs"] * steps_per_epoch  # kosinüs bu sürede tabana iner
         warmup_steps = self.config["warmup_epochs"] * steps_per_epoch
+        counts = torch.bincount(targets, minlength=2).float().clamp_min(1)
+        class_weight = (len(targets) / (2 * counts)).to(self.device)  # yalnızca loss="weighted" için
+        clip = self.config["clip_grad"]
         base_lr, step = self.config["lr"], 0
         torch.manual_seed(self.config["seed"])  # dropout maskeleri tekrarlanabilir
 
@@ -117,22 +133,25 @@ class TorchConfidenceModel:
         self.history, self.best_epoch = [], None
         for epoch in range(1, self.config["max_epochs"] + 1):
             self.network.train()
-            total = 0.0
+            total, grad_total, batches = 0.0, 0.0, 0
             for batch in torch.randperm(len(inputs), generator=generator).split(self.config["batch_size"]):
                 batch = batch.to(self.device)
                 factor = schedule_factor(self.config["schedule"], step, total_steps, warmup_steps)
                 for group in optimizer.param_groups:
                     group["lr"] = base_lr * factor
                 step += 1
-                batch_loss = nn.functional.cross_entropy(self.network(inputs[batch]), targets[batch])
+                batch_loss = self._training_loss(self.network(inputs[batch]), targets[batch], class_weight)
                 optimizer.zero_grad()
                 batch_loss.backward()
+                # kırpma kapalıyken sonsuz sınır: gradyan değişmez, yalnızca toplam normu ölçülür
+                grad_total += float(nn.utils.clip_grad_norm_(self.network.parameters(), clip or float("inf")))
+                batches += 1
                 optimizer.step()
                 total += float(batch_loss.detach()) * len(batch)
             train_loss = total / len(inputs)
             if not np.isfinite(train_loss):
                 raise FloatingPointError(f"Eğitim kaybı {epoch}. epoch'ta sonsuz ya da NaN (öğrenme oranı yüksek mi?)")
-            record = {"epoch": epoch, "train_loss": train_loss, "val_loss": None}
+            record = {"epoch": epoch, "train_loss": train_loss, "val_loss": None, "grad_norm": grad_total / batches}
             self.history.append(record)
 
             if X_val is None:

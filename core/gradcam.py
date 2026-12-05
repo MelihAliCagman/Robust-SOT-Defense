@@ -48,3 +48,23 @@ def similarity_map(identity, patch, layer="layer4", scaled=True):
     if scaled and peak > 0:
         heat = heat / peak
     return float(similarity.detach()), heat.cpu().numpy().astype(np.float32)
+
+
+def saliency_map(identity, patch):
+    """Vanilla saliency: benzerlik puanının girdi piksellerine göre gradyanının büyüklüğü.
+
+    Grad-CAM'den farkı piksel çözünürlüğünde olması, ama gürültülü olmasıdır (küçük piksel değişimlerine duyarlılık
+    gösterir, "neye bakıyor"un güvenilir kanıtı değildir). Puan, Grad-CAM'deki gibi özellik uzunluğu sabit
+    sayılarak tanımlanır. Döner: (benzerlik, harita (S, S), 0..1; %99'luk dilime göre ölçeklenir).
+    """
+    torch = identity.torch
+    if identity.reference is None:
+        raise RuntimeError("Önce set_reference çağrılmalı")
+    with torch.enable_grad():
+        image = identity.to_input(patch).requires_grad_(True)
+        features = identity.network(image)[0]
+        similarity = (features * identity.reference).sum() / features.norm().detach().clamp_min(1e-12)
+        gradient = torch.autograd.grad(similarity, image)[0][0]
+    magnitude = gradient.abs().max(dim=0).values.cpu().numpy()
+    scale = float(np.quantile(magnitude, 0.99))
+    return float(similarity.detach()), np.clip(magnitude / scale, 0, 1).astype(np.float32) if scale > 0 else magnitude
