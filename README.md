@@ -31,7 +31,13 @@ Kare ──► [Donuk ViT takipçi] ──► kutu + güven skoru
 - **Varsayılan ayar** ([configs/tracker_config.py](configs/tracker_config.py)): skor eşiği 0,30, takipçi durdurulmaz, temiz ilk görüntüyle ve üç boyutta arama; kimlik için ince ayarlı ResNet18 (ağırlığı yoksa hazır ResNet18). Takipçiyi durdurmak ve kapanmayı art arda birkaç güvenilmeyen kareden sonra ilan etmek seçenek olarak durur.
 
 ## Güncel sonuçlar
-Hepsi **ara sonuçtur**. OTB100 sayıları **doğrulama** bölmesindendir; ayarlar aynı veride karşılaştırıldığı için iyimser olabilir. **Test bölmesi henüz kullanılmadı.** Kısaca: ince ayarlı ResNet18 kimlik kontrolü ve çok ölçekli arama ile sistem doğrulamada hem normal videolarda hem yapay tam kapanmada hazır takipçiyi geçiyor. Bu seçimler aynı doğrulama verisinde yapıldı.
+Hepsi **ara sonuçtur**. OTB100 sayıları **doğrulama** bölmesindendir; ayarlar aynı veride karşılaştırıldığı için iyimser olabilir. **Nihai test ölçümü bir kez yapıldı (aşağıda); ayarlar sonradan değiştirilmedi.** Kısaca: ince ayarlı ResNet18 kimlik kontrolü ve çok ölçekli arama ile sistem doğrulamada hem normal videolarda hem yapay tam kapanmada hazır takipçiyi geçiyor. Bu seçimler aynı doğrulama verisinde yapıldı.
+
+### OTB100, nihai test ölçümü (27 sekans; Human3 indirilemedi; tek seferlik, ayar sonradan değişmedi)
+Ana sistem: `esik:0.3,surdur,kimlik=siam,olcek`. Aralıklar sekanslar üzerinden bootstrap %95.
+- **Yapay kapanma** (3 tohum, 78 kesit): başarı AUC yalın takipçi 0,408, ana sistem 0,467; fark +0,059 [0,029; 0,091]. Kimlik ağının katkısı (ana sistem - kimliksiz) +0,077 [0,049; 0,106]. Tohum 1'de fark tek başına belirsiz (+0,034 [-0,015; 0,084]).
+- **Gerçek OTB videoları (normal koşu):** takipçi 0,515, ana sistem 0,510; fark -0,005 [-0,028; 0,019]. Yani gerçek videolarda ne kazanç ne zarar var; kazanç yapay kapanmalarda görüldü.
+- Hız: takipçi 44-63 fps, ana sistem 15-18 fps (CPU).
 
 ### OTB100, doğrulama bölmesi (19 sekans; 1 sekans indirilemedi)
 Success AUC; yapay kapanma sütunları üç farklı engel yerleşiminin ortalamasıdır. Engeller aniden beliren yapay yamalardır ve gerçek kapanmanın yerini tutmaz.
@@ -124,7 +130,6 @@ Sonuç eşiğe çok duyarlı: sentetik veride seçilen eşik bu videoya uymuyor.
 
 ## Planlananlar
 - Güven modellerinin takipte neden fayda sağlamadığının incelenmesi
-- Sabit test bölmesinde nihai ölçüm
 
 ## Kurulum
 Python 3.11 veya üstü gerekir (sabitlenen sürümler için); mevcut takip ve eğitim kodu CPU'da çalışır. Denenen ortam: Windows 11, Python 3.13.5, OpenCV 4.10.0, NumPy 2.4.2.
