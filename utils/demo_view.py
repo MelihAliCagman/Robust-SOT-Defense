@@ -13,7 +13,7 @@ WIDTH, HEIGHT = 1600, 900
 PANEL_W, PANEL_H = 800, 450
 TIMELINE = (40, 742, WIDTH - 80, 128)  # x, y, genişlik, yükseklik
 # bu olaylarda kimlik benzerliği takibin sürmesi kararını etkilemez, yalnızca bilgi için gösterilir
-INFORMATION_ONLY = ("baslangic", "takip", "supheli")
+INFORMATION_ONLY = ("baslangic", "takip", "supheli")  # trace["identity_used"] varsa kimlik yine de karar verir
 
 BACKGROUND, TEXT, MUTED = (24, 27, 33), (235, 238, 242), (140, 148, 160)
 GREEN, RED, YELLOW = (60, 200, 110), (240, 75, 70), (245, 200, 60)
@@ -24,6 +24,8 @@ EVENTS = {
     "baslangic": ("Hedef seçildi", "İlk karedeki temiz görüntü hafızaya alındı. Kimlik kontrolü hep bununla karşılaştırır."),
     "takip": ("Takipçiye güveniliyor", "Skor eşiğin üstünde: kutu takipçiden alınıyor, Kalman filtresi güncelleniyor."),
     "supheli": ("Şüpheli kare", "Skor eşiğin altında; kapanma henüz ilan edilmedi."),
+    "kimlik_supheli": ("Kimlik şüpheli", "Skor yüksek ama kutu ilk hedefe yeterince benzemiyor; bekleniyor."),
+    "kimlik_kayboldu": ("Yanlış hedef", "Kutu art arda birkaç karede hedefe benzemedi: hedef yeniden aranıyor."),
     "kapandi": ("Hedef kapandı", "Skor eşiğin altına düştü: kutu artık Kalman filtresinin tahmini."),
     "arama_kapali": ("Tahmin", "Arama kapalı: kutu Kalman tahmini."),
     "aday_yok": ("Aranıyor", "Arama penceresinde aranan görüntüye yeterince benzeyen yer yok."),
@@ -241,7 +243,7 @@ class DemoView:
         name = {"siam": "eğittiğimiz Siyam ResNet18", "resnet": "hazır ResNet18"}.get(self.identity_name,
                                                                                   self.identity_name)
         label = "Kimlik kontrolü kapalı" if self.identity_name is None else f"Aynı hedef mi? ({info.similarity_of})"
-        passive = info.trace.get("event") in INFORMATION_ONLY
+        passive = info.trace.get("event") in INFORMATION_ONLY and not info.trace.get("identity_used")
         self._meter(draw, 540, 562, label, info.similarity, self.identity_thr, passive)
         if self.identity_name is not None:
             draw.text((540, 664), f"kimlik ağı: {name}", font=self.fonts["small"], fill=MUTED)

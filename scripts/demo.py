@@ -317,6 +317,8 @@ def main(argv=None):
     parser.add_argument("--box", type=float, nargs=4, metavar=("X", "Y", "W", "H"), help="hedefi elle seçmeden başlat")
     parser.add_argument("--kimlik", choices=["siam", "resnet", "yok"],
                         help="kimlik kontrolü (varsayılan: eğitilmiş ağırlık varsa siam, yoksa resnet)")
+    parser.add_argument("--denetim", type=int, default=0, metavar="KARE",
+                        help="normal takipte art arda bu kadar kare kimlik uymazsa hedefi yeniden ara (0: kapalı)")
     parser.add_argument("--model", default="vit.onnx")
     parser.add_argument("--max_frames", type=int, default=900, help="belleğe alınacak en fazla kare")
     parser.add_argument("--fps", type=float, default=24.0, help="hedeflenen oynatma hızı (ve kayıt hızı)")
@@ -325,6 +327,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.headless and not (args.box and args.save):
         parser.error("--headless için --box ve --save gerekir")
+    if args.denetim < 0 or (args.denetim and args.kimlik == "yok"):
+        parser.error("--denetim negatif olamaz ve kimlik kontrolü ister")
 
     frames = read_frames(args.video, max_frames=args.max_frames)
     if not 0 <= args.start < len(frames):
@@ -333,6 +337,7 @@ def main(argv=None):
     cfg, identity, name = Config(), None, args.kimlik or default_identity_name()
     if name != "yok":
         identity, cfg.identity_thr = load_identity(name)
+        cfg.identity_patience = args.denetim
     print(f"{len(frames)} kare | kimlik kontrolü: {name}")
     view = DemoView(cfg.score_thr, cfg.identity_thr if identity else None, name if identity else None)
 

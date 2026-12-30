@@ -31,7 +31,8 @@ PIXEL_THRESHOLDS = np.arange(0, 51)
 METHOD_HELP = ("takipci | esik:<skor> | aramasiz:<skor> | ogrenilmis | ag:<model>[@<eşik>]; "
                "sistem yöntemlerine ek seçenek: ,surdur (takipçi durdurulmaz), ,onay=<kare>, "
                ",kimlik=<ncc|renk|resnet|siam>, ,olcek (temiz ilk görüntüyle ve farklı boyutlarda arama) ve "
-               ",buyume=<oran> (kutu alanı bu kadar katından fazla büyürse güvenme)")
+               ",buyume=<oran> (kutu alanı bu kadar katından fazla büyürse güvenme), "
+               ",denetim=<kare> (normal takipte art arda bu kadar kare kimlik uymazsa kapanma ilan et; kimlik= ister)")
 
 
 @dataclass(frozen=True)
@@ -47,7 +48,7 @@ def _parse_options(spec, options, identities):
     bir yöntem tanımının anlamı (ve kayıtlı koşuların tekrarı) değişmez.
     """
     fields = {"keep_tracking": False, "confirm_frames": 1, "search_scales": (1.0,),
-              "search_first_template": False, "max_growth": 0.0}
+              "search_first_template": False, "max_growth": 0.0, "identity_patience": 0}
     identity = None
     for option in options:
         key, _, value = option.partition("=")
@@ -57,6 +58,8 @@ def _parse_options(spec, options, identities):
             fields["confirm_frames"] = int(value)
         elif key == "buyume" and value:
             fields["max_growth"] = float(value)
+        elif key == "denetim" and value.isdigit() and int(value) >= 1:
+            fields["identity_patience"] = int(value)
         elif option == "olcek":
             fields.update(search_scales=SEARCH_SCALES, search_first_template=True)
         elif key == "kimlik":
@@ -65,6 +68,8 @@ def _parse_options(spec, options, identities):
             identity, fields["identity_thr"] = identities[value]
         else:
             raise ValueError(f"Bilinmeyen yöntem seçeneği: {option!r} ({spec!r})")
+    if fields["identity_patience"] and identity is None:
+        raise ValueError(f"denetim= seçeneği kimlik= ister ({spec!r})")
     return fields, identity
 
 

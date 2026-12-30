@@ -10,6 +10,8 @@ OCCLUDED: kutu Kalman tahminidir; büyüyen pencerede hedef aranır. Aday bulunu
 
 Kimlik kontrolü (identity verilirse, bkz. core/identity.py): bulunan aday, arkada çalışan takipçinin
 toparlanması ve aranan görüntünün güncellenmesi, ilk karedeki hedefe yeterince benzemiyorsa reddedilir.
+cfg.identity_patience > 0 ise normal takipte de her karede bakılır: kutu art arda bu kadar kare hedefe
+benzemezse kapanma ilan edilir. O ana kadar takipçinin kutusu gösterilir ama Kalman bu kutuyla beslenmez.
 
 Her kare için sonuç sözlüğü: box [x, y, w, h], state, score, ncc.
 iterate_pipeline sonuçları kare kare verir (canlı gösterim için); run_pipeline hepsini liste yapar.
@@ -134,7 +136,7 @@ def iterate_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None, i
     gate verilmezse karar score >= cfg.score_thr ile alınır.
     identity: kimlik kontrolü (set_reference, similarity); eşiği cfg.identity_thr.
     trace: sözlük verilirse her sonuçtan önce o karenin ara bilgileriyle doldurulur; kararları etkilemez.
-        event: baslangic | takip | supheli | kapandi | takipci_dondu | aday_yok | kimlik_reddetti |
+        event: baslangic | takip | supheli | kimlik_supheli | kimlik_kayboldu | kapandi | takipci_dondu | aday_yok | kimlik_reddetti |
                takipci_onaylamadi | bulundu | vazgecildi | arama_kapali
         template: aranan güncel görüntü. Kapanmada ayrıca predicted (Kalman kutusu), shadow (arkadaki
         takipçinin kutusu), shadow_trusted; arama yapıldıysa window, candidates [(kutu, kimlik
@@ -143,6 +145,10 @@ def iterate_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None, i
     """
     if cfg.confirm_frames < 1:
         raise ValueError("confirm_frames en az 1 olmalı")
+    if cfg.identity_patience < 0:
+        raise ValueError("identity_patience negatif olamaz")
+    audit = identity is not None and cfg.identity_patience > 0  # normal takipte de kimlik denetimi
+    unlike_count = 0  # normal takipte art arda kimliği uymayan kare sayısı
     frames = iter(frames)
     first_frame = next(frames)
     tracker.init(first_frame, init_box)
@@ -204,8 +210,20 @@ def iterate_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None, i
         if state == TRACKING:
             ok, box, score = tracker.update(frame)
             if is_trusted(frame, ok, box, score):
+                if audit and not same_target(frame, box):
+                    unlike_count += 1
+                    if unlike_count < cfg.identity_patience:
+                        note("kimlik_supheli", predicted=kalman.predict(), identity_used=True)
+                        yield _result(box, TRACKING, score, 0.0)
+                    else:
+                        state, occluded_count, unlike_count = OCCLUDED, 0, 0
+                        predicted_box = kalman.predict(damp=True)
+                        note("kimlik_kayboldu", predicted=predicted_box, identity_used=True)
+                        yield _result(predicted_box, OCCLUDED, score, 0.0)
+                    continue
+                unlike_count = 0
                 result = accept(frame, box, score)
-                note("takip")
+                note("takip", identity_used=audit)
                 yield result
                 continue
             low_count += 1
@@ -214,7 +232,7 @@ def iterate_pipeline(frames, init_box, tracker, cfg, redetect=True, gate=None, i
                 note("supheli", predicted=predicted_box)
                 yield _result(box if ok else predicted_box, TRACKING, score, 0.0)
             else:
-                state, occluded_count = OCCLUDED, 0
+                state, occluded_count, unlike_count = OCCLUDED, 0, 0
                 predicted_box = kalman.predict(damp=True)
                 note("kapandi", predicted=predicted_box)
                 yield _result(predicted_box, OCCLUDED, score, 0.0)

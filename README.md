@@ -122,6 +122,7 @@ Sonuç eşiğe çok duyarlı: sentetik veride seçilen eşik bu videoya uymuyor.
 
 ## Sınırlılıklar
 - Kutu aniden büyüyünce güvenmeme kuralı (`,buyume=1.5`; kutu alanı son 5 güvenilen kutunun en eskisinin 1,5 katını aşarsa) denendi: benzer iki araçlı geliştirme videosunu düzeltti (AUC 0,468 -> 0,684), ama OTB doğrulamada ortalamayı düşürdü (normal 0,633 -> 0,591, kapanma 0,584 -> 0,564; en çok Crowds ve MotorRolling), bu yüzden varsayılan değil, kapalı bir seçenektir.
+- Normal takipte kimlik denetimi (`,denetim=5`; kutu art arda 5 kare kimlik eşiğinin altında kalırsa hedef yeniden aranır) denendi. Jogging.1'de iki koşucuyu birden kapsayan kutuyu düzeltti (AUC 0,629 -> 0,665; takipçi 0,702), ama 17 doğrulama sekansında ortalama fayda göstermedi: normal videolarda -0,006 [-0,055; 0,049] (4 iyi, 5 kötü), yapay kapanmada -0,002 [-0,025; 0,018]. Biker ve MotorRolling'de zarar verdi, ClifBar'ın normal videosunda yarar sağladı. Bu yüzden kapalı bir seçenektir. Ölçümde hazır ResNet18 kullanıldı (ince ayarlı ağırlık yoktu); Rubik, Sylvester ve Walking indirilemedi.
 - Kapanma sırasında tahmin kutusu hedefin gerisinde kalabilir.
 - Aday konumlar piksel benzerliğiyle üretilir. Kimlik kontrolü görünümü aynı olan iki nesneyi (ör. aynı model iki araç) ayıramaz.
 - Güven modelleri yalnızca 5 sayısal özellik görüyor; görüntünün kendisine bakmıyor. ResNet18 yalnızca kimlik kontrolünde kullanılıyor.
@@ -253,7 +254,7 @@ python scripts/run_benchmark.py --split val --methods takipci "esik:0.3,surdur,k
 ```
 Eğitilen ağırlıklar `models/` altına yazılır ve depoda tutulmaz. `configs/identity_thresholds.json` içindeki `siam` eşiği belirli bir eğitim koşusuna aittir; yeniden eğitince `calibrate_identity.py` tekrar çalıştırılmalıdır.
 
-`,kimlik=<ncc|renk|resnet|siam>` kimlik kontrolünü, `,olcek` ise temiz ilk görüntüyle ve farklı boyutlarda aramayı açar.
+`,kimlik=<ncc|renk|resnet|siam>` kimlik kontrolünü, `,olcek` ise temiz ilk görüntüyle ve farklı boyutlarda aramayı açar. `,denetim=N` normal takipte de kimliğe bakar: kutu art arda N kare eşiğin altında kalırsa hedef yeniden aranır (demoda `--denetim N`).
 
 Kendi videonuzda hedefi fareyle etiketleyip ölçmek için:
 ```

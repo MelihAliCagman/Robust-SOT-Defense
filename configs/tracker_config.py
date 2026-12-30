@@ -29,6 +29,7 @@ class Config:
 
     # kimlik kontrolü (yalnızca run_pipeline'a identity verilirse kullanılır)
     identity_thr: float = 0.0          # bundan az benzeyen aday ve toparlanma reddedilir; yönteme özgüdür
+    identity_patience: int = 0         # > 0: normal takipte art arda bu kadar kare kimlik eşiğin altındaysa kapanma ilan edilir (0: kapalı)
 
     # Kalman filtresi
     kalman_q_pos: float = 1.0          # süreç gürültüsü (konum)
