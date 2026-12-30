@@ -12,7 +12,7 @@ Takip edilen bir hedef (araç, kişi) köprü, ağaç, bina ya da duman arkasın
 2. Güvenilmediğinde kutuyu Kalman filtresiyle tahmin etmek,
 3. Hedef çıkınca onu yeniden bulmak ve bulunan şeyin aynı hedef olduğunu doğrulamak.
 
-## Nasıl çalışır?
+## Nasıl çalışır ?
 ```
 Kare ──► [Donuk ViT takipçi] ──► kutu + güven skoru
                                    │
