@@ -226,12 +226,17 @@ Eğitim, doğrulama ve test bölmesi [configs/otb_split.json](configs/otb_split.
 
 ### OTB değerlendirmesi
 ```
-# Doğrulama bölmesinde takipçi tek başına ve sistem
+# Doğrulama bölmesinde takipçi tek başına ve güncel sistem (PyTorch ister; eğitilmiş ağırlık yoksa hazır ResNet18)
 python scripts/run_benchmark.py --split val
 
 # Birkaç ayarı birlikte karşılaştırma
 python scripts/run_benchmark.py --split val --methods takipci esik:0.45 "esik:0.3,surdur" "esik:0.3,onay=3"
 ```
+İki yöntemin farkı ve sekanslar üzerinden bootstrap %95 aralığı (birden çok koşu verilirse, ör. engel tohumları, önce sekans içinde ortalanır):
+```
+python scripts/bootstrap_fark.py experiments/<koşu> --method "esik:0.3,surdur,kimlik=siam,olcek" --reference takipci
+```
+
 `--synthetic_occlusion`: her sekanstan alınan bir kesite, hangi karelerde olduğu bilinen yapay bir engel eklenir ([utils/otb_occlusion.py](utils/otb_occlusion.py)); geri bulma oranı (10 kare içinde IoU > 0,5) ve kapanma sonrası AUC de ölçülür. Ayrıca `per_sequence.csv` dosyasına dönüş gecikmesi yazılır: hedef göründükten kaç kare sonra kutu 5 kare art arda IoU > 0,5 olmaya başlıyor (`reacquired`, `reacquire_delay`). Bu ikinci ölçü, hedefin engelin arkasından yavaş çıktığı videolarda 10 karelik sürenin yetmediği görülünce eklendi. Engeller gerçek kapanmanın yerini tutmaz.
 
 `,surdur`: kapanmada takipçi durdurulmaz, kendi toparlanırsa ona dönülür. `,onay=N`: kapanma ancak art arda N güvenilmeyen kareden sonra ilan edilir. İkisi de verilmezse takipçi ilk güvenilmeyen karede durdurulur.

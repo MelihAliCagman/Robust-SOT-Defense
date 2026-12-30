@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from configs.tracker_config import Config
 from core.backbone import OpenCVTracker
 from core.confidence_net import ConfidenceNet
-from core.identity import build_identity
+from core.identity import build_identity, default_identity_name
 from core.model_io import load_gates
 from evaluation import benchmark
 from evaluation.experiment import Experiment
@@ -47,7 +47,8 @@ def parse_args(argv=None):
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--split", choices=["train", "val", "test"])
     target.add_argument("--sequences", nargs="+", metavar="SEKANS")
-    parser.add_argument("--methods", nargs="+", default=["takipci", "esik:0.45"], help=benchmark.METHOD_HELP)
+    parser.add_argument("--methods", nargs="+", help=benchmark.METHOD_HELP +
+                        " (varsayılan: takipci ve güncel sistem; eğitilmiş ağırlık varsa siam, yoksa resnet)")
     parser.add_argument("--model", default="vit.onnx", help="takipçi modeli")
     parser.add_argument("--net", help="ogrenilmis yöntemi için confidence_net.pkl")
     parser.add_argument("--gates", help="ag:<model> yöntemleri için train_confidence.py'nin gates.json dosyası")
@@ -63,6 +64,9 @@ def parse_args(argv=None):
     parser.add_argument("--run_name", default="benchmark")
     parser.add_argument("--log_dir")
     args = parser.parse_args(argv)
+    if args.methods is None:
+        args.methods = ["takipci", f"esik:0.3,surdur,kimlik={default_identity_name()},olcek"]
+        print(f"yöntemler: {' | '.join(args.methods)}")
     if args.occlusion_only and not args.split:
         parser.error("--occlusion_only yalnızca --split ile kullanılır")
     if args.max_frames is not None and args.max_frames < 2:

@@ -3,7 +3,7 @@
 Varsayılanlar, OTB doğrulama sekanslarında karşılaştırılan ayarlardan en iyisidir
 ("esik:0.3,surdur,kimlik=siam,olcek"; kimlik modeli ve eşiği ayrıca verilir, bkz. core/identity.py).
 score_thr, keep_tracking ve arama boyutları doğrulamada seçildi; diğer sayılar başlangıç değeridir ve
-ayarlanmamıştır. Test sekanslarında henüz ölçüm yapılmadı.
+ayarlanmamıştır. Test sekanslarında bir kez ölçüldü (README); ayarlar sonradan değiştirilmedi.
 """
 from dataclasses import dataclass
 
